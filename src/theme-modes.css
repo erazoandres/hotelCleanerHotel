@@ -230,17 +230,44 @@ body {
   color: var(--th-text-main) !important;
 }
 
-.workspace-live {
-  color: var(--th-text-secondary) !important;
+.workspace-breadcrumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.workspace-live > span {
+.workspace-brand-name {
+  color: var(--th-text-main) !important;
+  font-weight: 700;
+}
+
+.workspace-divider {
+  color: var(--th-text-muted) !important;
+  opacity: 0.5;
+}
+
+.workspace-section-title {
+  color: var(--th-text-secondary) !important;
+  font-weight: 600;
+}
+
+.workspace-live,
+.workspace-live-badge {
+  color: var(--th-accent) !important;
+  background: var(--th-accent-subtle) !important;
+  border: 1px solid var(--th-accent-subtle) !important;
+}
+
+.workspace-live > span,
+.workspace-live-dot {
   background: var(--th-accent) !important;
-  box-shadow: 0 0 0 4px var(--th-accent-subtle) !important;
+  box-shadow: 0 0 0 3px var(--th-accent-subtle) !important;
 }
 
 .workspace-date {
   color: var(--th-text-muted) !important;
+  background: var(--th-surface-subtle) !important;
+  border-color: var(--th-border-subtle) !important;
 }
 
 /* Barra Lateral (Sidebar) */
@@ -4325,10 +4352,6 @@ html[data-theme="amber"] .matrix-tooltip-hint {
   }
 
   .workspace-live {
-    display: none !important;
-  }
-
-  .workspace-divider {
     display: none !important;
   }
 

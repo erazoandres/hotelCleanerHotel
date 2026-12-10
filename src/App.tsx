@@ -149,13 +149,15 @@ function AdminApplication() {
         <div className="workspace">
           <header className="workspace-header">
             <div className="workspace-context">
-              <span className="workspace-live">
-                <span aria-hidden="true" />
-                <strong className="workspace-brand-name">Freshly</strong>
-                <span className="workspace-live-text">Operación en vivo</span>
+              <nav className="workspace-breadcrumbs" aria-label="Ruta actual">
+                <span className="workspace-brand-name">Freshly</span>
+                <span className="workspace-divider" aria-hidden="true">/</span>
+                <span className="workspace-section-title">{activeSection?.label ?? "Inicio"}</span>
+              </nav>
+              <span className="workspace-live workspace-live-badge" title="Operación activa en tiempo real">
+                <span className="workspace-live-dot" aria-hidden="true" />
+                <span className="workspace-live-text">En vivo</span>
               </span>
-              <span className="workspace-divider" aria-hidden="true">/</span>
-              <span className="workspace-section-title">{activeSection?.label ?? "Inicio"}</span>
             </div>
             <div className="workspace-header-actions">
               <span className="workspace-date">
