@@ -522,6 +522,9 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   const [isEditing, setIsEditing] = useState(false);
 
   const isCommonArea = tipoEspacio === "zona_comun";
+  const availableCleaningServicePlans = isCommonArea
+    ? ["Diario", ...cleaningServicePlans]
+    : cleaningServicePlans;
 
   const registeredFloors = useMemo(() => {
     const set = new Set<string>();
@@ -763,12 +766,12 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
             onChange={(event) => setServicePlan(event.target.value)}
           >
             <option value="">Sin servicio asignado</option>
-            {!cleaningServicePlans.some((plan) => plan.toLowerCase() === servicePlan.trim().toLowerCase()) &&
+            {!availableCleaningServicePlans.some((plan) => plan.toLowerCase() === servicePlan.trim().toLowerCase()) &&
               servicePlan &&
               servicePlan.trim().toLowerCase() !== "salida" && (
                 <option value={servicePlan} disabled>{servicePlan} (actual)</option>
               )}
-            {cleaningServicePlans
+            {availableCleaningServicePlans
               .filter((plan) => plan.toLowerCase() !== "salida")
               .map((plan) => (
                 <option key={plan} value={plan}>{plan}</option>
@@ -3705,16 +3708,12 @@ export function StaffPage() {
                       <th>Personal</th>
                       <th>Teléfono</th>
                       <th>Correo de Acceso</th>
-                      <th>Estado de Turno</th>
                       <th>Cuenta</th>
                       <th style={{ textAlign: "right" }}>Acción</th>
                     </tr>
                   </thead>
                   <tbody>
                     {visibleStaff.map((person) => {
-                      const onShift = state.attendance.some(
-                        (record) => record.staffId === person.id && !record.checkOut,
-                      );
                       return (
                         <tr
                           key={person.id}
@@ -3744,12 +3743,6 @@ export function StaffPage() {
                             </span>
                           </td>
                           <td>{person.email || "Sin correo"}</td>
-                          <td>
-                            <span className={`compact-badge ${onShift ? "active" : "inactive"}`}>
-                              <span className="compact-badge-dot" aria-hidden="true" />
-                              {onShift ? "En turno" : "Fuera de turno"}
-                            </span>
-                          </td>
                           <td>
                             {person.hasAccount ? (
                               <span className="compact-access-tag">
