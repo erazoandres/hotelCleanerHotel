@@ -435,6 +435,7 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
   const warnings: string[] = [];
   const [
     { data: rooms, error: roomsError },
+    { data: commonAreas, error: commonAreasError },
     { data: staff, error: staffError },
     { data: assignments, error: assignmentsError },
     { data: events, error: eventsError },
@@ -443,6 +444,7 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
     { data: novelties, error: noveltiesError },
   ] = await Promise.all([
     supabase.from("habitaciones").select("*"),
+    supabase.from("zonas_comunes").select("*"),
     supabase
       .from("personal")
       .select("id_personal, nombre, contacto, correo, auth_user_id, activo, creado_en")
@@ -481,6 +483,7 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
     }
     return data ?? [];
   };
+  const commonAreaRows = availableRows("Zonas comunes", commonAreas, commonAreasError);
   const staffRows = availableRows("Personal", staff, staffError);
   const assignmentRows = availableRows("Asignaciones", assignments, assignmentsError);
   const eventRows = availableRows("Historial", events, eventsError);
@@ -607,6 +610,34 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
     }
   }
 
+  for (const zone of commonAreaRows) {
+    const zoneId = zone.id_zona_comun;
+    const mappedStatus = statusFromDatabase[zone.estado] ?? "pending";
+    state.rooms[zoneId] =
+      mappedStatus === "free" || mappedStatus === "occupied" ? "pending" : mappedStatus;
+    if (zone.plan_limpieza) state.servicePlans[zoneId] = zone.plan_limpieza;
+    if (zone.detalles_limpieza) {
+      state.cleaningDetails[zoneId] = zone.detalles_limpieza;
+    }
+    const scheduledDate = dateInputValue(zone.fecha_limpieza_programada);
+    if (scheduledDate) state.scheduledCleaningDates[zoneId] = scheduledDate;
+    if (zone.id_personal_asignado) {
+      const assignedStaff = staffById.get(zone.id_personal_asignado);
+      state.assignedCleanings[zoneId] = {
+        staffId: zone.id_personal_asignado,
+        staffName: assignedStaff?.nombre ?? "",
+        cleaningType: zone.tipo_limpieza_asignada ?? "",
+      };
+    }
+
+    state.spaceTypes[zoneId] = "zona_comun";
+    state.floors[zoneId] = detectFloor(zoneId, zone.piso, true);
+    state.roomTypes[zoneId] = "normal";
+    if (typeof zone.tiempo_limpieza === "number") {
+      state.cleaningTimes[zoneId] = zone.tiempo_limpieza;
+    }
+  }
+
   return state;
 }
 
@@ -654,6 +685,193 @@ export async function updateRoom(
   updates: RoomUpdate,
 ): Promise<void> {
   const supabase = getSupabaseClient();
+  const cleanId = String(roomId);
+  const nowIso = new Date().toISOString();
+
+  const [{ data: existingRoom }, { data: existingZone }] = await Promise.all([
+    supabase
+      .from("habitaciones")
+      .select("*")
+      .eq("id_habitacion", cleanId)
+      .maybeSingle(),
+    supabase
+      .from("zonas_comunes")
+      .select("*")
+      .eq("id_zona_comun", cleanId)
+      .maybeSingle(),
+  ]);
+
+  const currentLocation: "habitaciones" | "zonas_comunes" = existingZone
+    ? "zonas_comunes"
+    : "habitaciones";
+  const targetSpaceType: "habitacion" | "zona_comun" =
+    updates.tipo_espacio === "zona_comun" || updates.tipo_espacio === "habitacion"
+      ? updates.tipo_espacio
+      : currentLocation === "zonas_comunes"
+        ? "zona_comun"
+        : "habitacion";
+
+  const requestedDbStatus =
+    updates.status !== undefined ? statusToDatabase[updates.status] : undefined;
+  if (updates.status !== undefined && !requestedDbStatus) {
+    throw new Error("Estado de habitación no válido.");
+  }
+
+  // Si se cambia de tipo de espacio (habitación <-> zona común), mover el registro entre tablas
+  if (
+    (currentLocation === "habitaciones" && targetSpaceType === "zona_comun" && existingRoom) ||
+    (currentLocation === "zonas_comunes" && targetSpaceType === "habitacion" && existingZone)
+  ) {
+    if (targetSpaceType === "zona_comun" && existingRoom) {
+      const nextRawStatus = requestedDbStatus ?? existingRoom.estado;
+      const zoneStatus =
+        nextRawStatus === "pendiente" || nextRawStatus === "limpieza" || nextRawStatus === "finalizado"
+          ? nextRawStatus
+          : "pendiente";
+
+      const { error: moveInsertErr } = await supabase.from("zonas_comunes").upsert({
+        id_zona_comun: cleanId,
+        estado: zoneStatus,
+        piso: updates.piso !== undefined ? updates.piso : (existingRoom.piso ?? null),
+        plan_limpieza: updates.servicePlan !== undefined ? updates.servicePlan : existingRoom.plan_limpieza,
+        detalles_limpieza:
+          updates.cleaningDetails !== undefined ? updates.cleaningDetails : existingRoom.detalles_limpieza,
+        fecha_limpieza_programada:
+          updates.scheduledCleaningDate !== undefined
+            ? updates.scheduledCleaningDate
+            : existingRoom.fecha_limpieza_programada,
+        id_personal_asignado:
+          updates.assignedCleaner !== undefined
+            ? (updates.assignedCleaner?.staffId ?? null)
+            : existingRoom.id_personal_asignado,
+        tipo_limpieza_asignada:
+          updates.assignedCleaner !== undefined
+            ? (updates.assignedCleaningType ?? null)
+            : existingRoom.tipo_limpieza_asignada,
+        tiempo_limpieza:
+          updates.tiempo_limpieza !== undefined
+            ? updates.tiempo_limpieza
+            : (existingRoom.tiempo_limpieza ?? 30),
+        actualizado_en: nowIso,
+      });
+      if (moveInsertErr) {
+        if ((moveInsertErr as { code?: string }).code === "PGRST205") {
+          throw new Error(
+            "La tabla 'public.zonas_comunes' no existe en Supabase. Ejecuta el script SQL 'supabase/patches/separar-zonas-comunes.sql'.",
+          );
+        }
+        throw new Error(`No se pudo mover el espacio a zonas_comunes: ${moveInsertErr.message}`);
+      }
+      const { error: deleteOldErr } = await supabase
+        .from("habitaciones")
+        .delete()
+        .eq("id_habitacion", cleanId);
+      if (deleteOldErr) {
+        throw new Error(`No se pudo limpiar el registro anterior en habitaciones: ${deleteOldErr.message}`);
+      }
+      return;
+    }
+
+    if (targetSpaceType === "habitacion" && existingZone) {
+      const { error: moveInsertErr } = await supabase.from("habitaciones").upsert({
+        id_habitacion: cleanId,
+        estado: requestedDbStatus ?? existingZone.estado ?? "libre",
+        nombre_huesped: updates.guest !== undefined ? updates.guest : null,
+        plan_limpieza: updates.servicePlan !== undefined ? updates.servicePlan : existingZone.plan_limpieza,
+        detalles_limpieza:
+          updates.cleaningDetails !== undefined ? updates.cleaningDetails : existingZone.detalles_limpieza,
+        fecha_limpieza_programada:
+          updates.scheduledCleaningDate !== undefined
+            ? updates.scheduledCleaningDate
+            : existingZone.fecha_limpieza_programada,
+        id_personal_asignado:
+          updates.assignedCleaner !== undefined
+            ? (updates.assignedCleaner?.staffId ?? null)
+            : existingZone.id_personal_asignado,
+        tipo_limpieza_asignada:
+          updates.assignedCleaner !== undefined
+            ? (updates.assignedCleaningType ?? null)
+            : existingZone.tipo_limpieza_asignada,
+        piso: updates.piso !== undefined ? updates.piso : existingZone.piso,
+        tipo_espacio: "habitacion",
+        tipo_habitacion: updates.tipo_habitacion ?? "normal",
+        numero_doble: updates.numero_doble ?? null,
+        tiempo_limpieza:
+          updates.tiempo_limpieza !== undefined
+            ? updates.tiempo_limpieza
+            : (existingZone.tiempo_limpieza ?? 30),
+        actualizado_en: nowIso,
+      });
+      if (moveInsertErr) {
+        throw new Error(`No se pudo mover el espacio a habitaciones: ${moveInsertErr.message}`);
+      }
+      const { error: deleteOldErr } = await supabase
+        .from("zonas_comunes")
+        .delete()
+        .eq("id_zona_comun", cleanId);
+      if (deleteOldErr) {
+        throw new Error(`No se pudo limpiar el registro anterior en zonas_comunes: ${deleteOldErr.message}`);
+      }
+      return;
+    }
+  }
+
+  if (targetSpaceType === "zona_comun") {
+    const zoneRow: {
+      estado?: string;
+      piso?: string | null;
+      plan_limpieza?: string | null;
+      detalles_limpieza?: string | null;
+      fecha_limpieza_programada?: string | null;
+      id_personal_asignado?: string | null;
+      tipo_limpieza_asignada?: string | null;
+      tiempo_limpieza?: number | null;
+      actualizado_en: string;
+    } = { actualizado_en: nowIso };
+
+    if (requestedDbStatus !== undefined) {
+      zoneRow.estado =
+        requestedDbStatus === "pendiente" ||
+        requestedDbStatus === "limpieza" ||
+        requestedDbStatus === "finalizado"
+          ? requestedDbStatus
+          : "pendiente";
+    }
+    if (updates.piso !== undefined) zoneRow.piso = updates.piso;
+    if (updates.servicePlan !== undefined) zoneRow.plan_limpieza = updates.servicePlan;
+    if (updates.cleaningDetails !== undefined) {
+      zoneRow.detalles_limpieza = updates.cleaningDetails;
+    }
+    if (updates.scheduledCleaningDate !== undefined) {
+      zoneRow.fecha_limpieza_programada = updates.scheduledCleaningDate;
+    }
+    if (updates.assignedCleaner !== undefined) {
+      zoneRow.id_personal_asignado = updates.assignedCleaner?.staffId ?? null;
+      zoneRow.tipo_limpieza_asignada = updates.assignedCleaningType ?? null;
+    }
+    if (updates.tiempo_limpieza !== undefined) zoneRow.tiempo_limpieza = updates.tiempo_limpieza;
+
+    const { error } =
+      zoneRow.estado === undefined
+        ? await supabase
+            .from("zonas_comunes")
+            .update(zoneRow)
+            .eq("id_zona_comun", cleanId)
+        : await supabase
+            .from("zonas_comunes")
+            .upsert({ id_zona_comun: cleanId, ...zoneRow, estado: zoneRow.estado });
+
+    if (error) {
+      if ((error as { code?: string }).code === "PGRST205") {
+        throw new Error(
+          "La tabla 'public.zonas_comunes' no existe en Supabase. Ejecuta el script SQL 'supabase/patches/separar-zonas-comunes.sql'.",
+        );
+      }
+      throw new Error(`No se pudo actualizar la zona común: ${error.message}`);
+    }
+    return;
+  }
+
   const row: {
     estado?: string;
     nombre_huesped?: string | null;
@@ -668,13 +886,9 @@ export async function updateRoom(
     numero_doble?: string | null;
     tiempo_limpieza?: number | null;
     actualizado_en: string;
-  } = { actualizado_en: new Date().toISOString() };
+  } = { actualizado_en: nowIso };
 
-  if (updates.status !== undefined) {
-    const status = statusToDatabase[updates.status];
-    if (!status) throw new Error("Estado de habitación no válido.");
-    row.estado = status;
-  }
+  if (requestedDbStatus !== undefined) row.estado = requestedDbStatus;
   if (updates.guest !== undefined) row.nombre_huesped = updates.guest;
   if (updates.servicePlan !== undefined) row.plan_limpieza = updates.servicePlan;
   if (updates.cleaningDetails !== undefined) {
@@ -698,10 +912,10 @@ export async function updateRoom(
       ? supabase
           .from("habitaciones")
           .update(row)
-          .eq("id_habitacion", String(roomId))
+          .eq("id_habitacion", cleanId)
       : supabase
           .from("habitaciones")
-          .upsert({ id_habitacion: String(roomId), ...row, estado: row.estado });
+          .upsert({ id_habitacion: cleanId, ...row, estado: row.estado });
 
   let { error } = await executeUpdate();
 
@@ -709,11 +923,6 @@ export async function updateRoom(
   for (let attempt = 0; attempt < OPTIONAL_HABITACIONES_COLUMNS.length && error; attempt += 1) {
     const missingCol = extractMissingHabitacionColumn(error);
     if (!missingCol || row[missingCol] === undefined) break;
-    if (missingCol === "tipo_espacio" && updates.tipo_espacio === "zona_comun") {
-      throw new Error(
-        "La columna 'tipo_espacio' no existe en la tabla 'public.habitaciones' de Supabase. Ejecuta el script SQL 'supabase/patches/habitaciones-pisos-zonas-comunes.sql' para poder guardar zonas comunes.",
-      );
-    }
     console.warn(`Columna '${missingCol}' no disponible en habitaciones, reintentando sin ella:`, error.message);
     delete row[missingCol];
     const retry = await executeUpdate();
@@ -747,83 +956,114 @@ export async function createRoom(data: {
   const doubleNumber = null;
   const tiempoLimpieza = typeof data.tiempo_limpieza === "number" && data.tiempo_limpieza > 0 ? data.tiempo_limpieza : 30;
 
-  // Verificar si ya existe
-  const { data: existing, error: selectError } = await supabase
-    .from("habitaciones")
-    .select("id_habitacion")
-    .eq("id_habitacion", roomId)
-    .maybeSingle();
+  // Verificar si ya existe en habitaciones o en zonas_comunes
+  const [{ data: existingRoom, error: selectRoomErr }, { data: existingZone, error: selectZoneErr }] =
+    await Promise.all([
+      supabase
+        .from("habitaciones")
+        .select("id_habitacion")
+        .eq("id_habitacion", roomId)
+        .maybeSingle(),
+      supabase
+        .from("zonas_comunes")
+        .select("id_zona_comun")
+        .eq("id_zona_comun", roomId)
+        .maybeSingle(),
+    ]);
 
-  if (selectError) {
-    if (selectError.message?.includes("schema cache") || (selectError as { code?: string }).code === "PGRST205") {
+  if (selectRoomErr) {
+    if (selectRoomErr.message?.includes("schema cache") || (selectRoomErr as { code?: string }).code === "PGRST205") {
       throw new Error(
         "La tabla 'public.habitaciones' no se encuentra en Supabase. Debes ejecutar el script SQL 'crear-o-reparar-tabla-habitaciones.sql' en el Editor SQL de Supabase para solucionarlo.",
       );
     }
   }
+  if (selectZoneErr && spaceType === "zona_comun" && (selectZoneErr as { code?: string }).code === "PGRST205") {
+    throw new Error(
+      "La tabla 'public.zonas_comunes' no existe en Supabase. Ejecuta el script SQL 'supabase/patches/separar-zonas-comunes.sql' en el Editor SQL de Supabase.",
+    );
+  }
 
-  if (existing) {
+  if (existingRoom || existingZone) {
     throw new Error(`Ya existe un espacio con el identificador "${roomId}".`);
   }
 
-  const insertRow: {
-    id_habitacion: string;
-    estado: string;
-    nombre_huesped: string | null;
-    plan_limpieza: string | null;
-    piso?: string | null;
-    tipo_espacio?: string | null;
-    tipo_habitacion?: string | null;
-    numero_doble?: string | null;
-    tiempo_limpieza?: number | null;
-    actualizado_en: string;
-  } = {
-    id_habitacion: roomId,
-    estado: status,
-    nombre_huesped: data.guest?.trim() || null,
-    plan_limpieza: data.plan?.trim() || null,
-    piso: floor,
-    tipo_espacio: spaceType,
-    tipo_habitacion: roomType,
-    numero_doble: doubleNumber,
-    tiempo_limpieza: tiempoLimpieza,
-    actualizado_en: new Date().toISOString(),
-  };
-
-  let { error: insertError } = await supabase
-    .from("habitaciones")
-    .insert(insertRow);
-
-  if (insertError) {
-    if (insertError.message?.includes("schema cache") && (insertError as { code?: string }).code === "PGRST205") {
-      throw new Error(
-        "La tabla 'public.habitaciones' no existe en Supabase. Ejecuta el script SQL 'crear-o-reparar-tabla-habitaciones.sql' en tu panel de Supabase.",
-      );
-    }
-
-    // Si falla por una columna opcional específica (ej. tiempo_limpieza aún no migrada),
-    // omitir SOLO esa columna para no perder tipo_espacio ni piso.
-    for (let attempt = 0; attempt < OPTIONAL_HABITACIONES_COLUMNS.length && insertError; attempt += 1) {
-      const missingCol = extractMissingHabitacionColumn(insertError);
-      if (!missingCol || insertRow[missingCol] === undefined) break;
-      if (missingCol === "tipo_espacio" && spaceType === "zona_comun") {
+  if (spaceType === "zona_comun") {
+    const zoneStatus =
+      status === "pendiente" || status === "limpieza" || status === "finalizado"
+        ? status
+        : "pendiente";
+    const { error: zoneInsertError } = await supabase.from("zonas_comunes").insert({
+      id_zona_comun: roomId,
+      estado: zoneStatus,
+      piso: floor,
+      plan_limpieza: data.plan?.trim() || null,
+      tiempo_limpieza: tiempoLimpieza,
+      actualizado_en: new Date().toISOString(),
+    });
+    if (zoneInsertError) {
+      if ((zoneInsertError as { code?: string }).code === "PGRST205") {
         throw new Error(
-          "La columna 'tipo_espacio' no existe en la tabla 'public.habitaciones' de Supabase. Ejecuta el script SQL 'supabase/patches/habitaciones-pisos-zonas-comunes.sql' para poder guardar zonas comunes.",
+          "La tabla 'public.zonas_comunes' no existe en Supabase. Ejecuta el script SQL 'supabase/patches/separar-zonas-comunes.sql' en el Editor SQL de Supabase.",
         );
       }
-      console.warn(`Columna '${missingCol}' no disponible al crear espacio, reintentando sin ella:`, insertError.message);
-      delete insertRow[missingCol];
-      const retry = await supabase.from("habitaciones").insert(insertRow);
-      insertError = retry.error;
+      throw new Error(`No se pudo crear la zona común: ${zoneInsertError.message}`);
     }
+  } else {
+    const insertRow: {
+      id_habitacion: string;
+      estado: string;
+      nombre_huesped: string | null;
+      plan_limpieza: string | null;
+      piso?: string | null;
+      tipo_espacio?: string | null;
+      tipo_habitacion?: string | null;
+      numero_doble?: string | null;
+      tiempo_limpieza?: number | null;
+      actualizado_en: string;
+    } = {
+      id_habitacion: roomId,
+      estado: status,
+      nombre_huesped: data.guest?.trim() || null,
+      plan_limpieza: data.plan?.trim() || null,
+      piso: floor,
+      tipo_espacio: spaceType,
+      tipo_habitacion: roomType,
+      numero_doble: doubleNumber,
+      tiempo_limpieza: tiempoLimpieza,
+      actualizado_en: new Date().toISOString(),
+    };
+
+    let { error: insertError } = await supabase
+      .from("habitaciones")
+      .insert(insertRow);
 
     if (insertError) {
-      if ((insertError as { code?: string }).code === "PGRST205") {
+      if (insertError.message?.includes("schema cache") && (insertError as { code?: string }).code === "PGRST205") {
         throw new Error(
-          "La tabla 'public.habitaciones' no existe en Supabase. Ejecuta el script 'crear-o-reparar-tabla-habitaciones.sql' en el Editor SQL de Supabase.",
+          "La tabla 'public.habitaciones' no existe en Supabase. Ejecuta el script SQL 'crear-o-reparar-tabla-habitaciones.sql' en tu panel de Supabase.",
         );
       }
-      throw new Error(`No se pudo crear el espacio: ${insertError.message}`);
+
+      // Si falla por una columna opcional específica (ej. tiempo_limpieza aún no migrada),
+      // omitir SOLO esa columna para no perder piso ni demás campos.
+      for (let attempt = 0; attempt < OPTIONAL_HABITACIONES_COLUMNS.length && insertError; attempt += 1) {
+        const missingCol = extractMissingHabitacionColumn(insertError);
+        if (!missingCol || insertRow[missingCol] === undefined) break;
+        console.warn(`Columna '${missingCol}' no disponible al crear espacio, reintentando sin ella:`, insertError.message);
+        delete insertRow[missingCol];
+        const retry = await supabase.from("habitaciones").insert(insertRow);
+        insertError = retry.error;
+      }
+
+      if (insertError) {
+        if ((insertError as { code?: string }).code === "PGRST205") {
+          throw new Error(
+            "La tabla 'public.habitaciones' no existe en Supabase. Ejecuta el script 'crear-o-reparar-tabla-habitaciones.sql' en el Editor SQL de Supabase.",
+          );
+        }
+        throw new Error(`No se pudo crear el espacio: ${insertError.message}`);
+      }
     }
   }
 
@@ -872,10 +1112,11 @@ export async function createFloorWithStructures(data: CreateFloorPayload): Promi
     throw new Error("Debes indicar al menos un área compartida o habitación para este piso.");
   }
 
-  // Leer registros existentes para evitar choques de clave primaria
-  const { data: existingRows, error: fetchErr } = await supabase
-    .from("habitaciones")
-    .select("id_habitacion");
+  // Leer registros existentes en ambas tablas para evitar choques de clave primaria
+  const [{ data: existingRooms, error: fetchErr }, { data: existingZones }] = await Promise.all([
+    supabase.from("habitaciones").select("id_habitacion"),
+    supabase.from("zonas_comunes").select("id_zona_comun"),
+  ]);
 
   if (fetchErr && (fetchErr.message?.includes("schema cache") || (fetchErr as { code?: string }).code === "PGRST205")) {
     throw new Error(
@@ -883,9 +1124,10 @@ export async function createFloorWithStructures(data: CreateFloorPayload): Promi
     );
   }
 
-  const existingSet = new Set<string>(
-    (existingRows || []).map((r: { id_habitacion: string }) => r.id_habitacion.trim().toLowerCase()),
-  );
+  const existingSet = new Set<string>([
+    ...(existingRooms || []).map((r: { id_habitacion: string }) => r.id_habitacion.trim().toLowerCase()),
+    ...(existingZones || []).map((z: { id_zona_comun: string }) => z.id_zona_comun.trim().toLowerCase()),
+  ]);
 
   const createdIds: string[] = [];
   const errors: string[] = [];
@@ -960,16 +1202,27 @@ export async function deleteRoom(
 
   if (!floor) {
     try {
-      const { data: existing } = await supabase
-        .from("habitaciones")
-        .select("piso, tipo_espacio, nombre_huesped, estado")
-        .eq("id_habitacion", cleanId)
+      const { data: existingZone } = await supabase
+        .from("zonas_comunes")
+        .select("piso, estado")
+        .eq("id_zona_comun", cleanId)
         .maybeSingle();
-      if (existing) {
-        floor = existing.piso || undefined;
-        spaceType = existing.tipo_espacio || undefined;
-        guest = existing.nombre_huesped || undefined;
-        status = statusFromDatabase[existing.estado] ?? "free";
+      if (existingZone) {
+        floor = existingZone.piso || undefined;
+        spaceType = "zona_comun";
+        status = statusFromDatabase[existingZone.estado] ?? "pending";
+      } else {
+        const { data: existing } = await supabase
+          .from("habitaciones")
+          .select("piso, tipo_espacio, nombre_huesped, estado")
+          .eq("id_habitacion", cleanId)
+          .maybeSingle();
+        if (existing) {
+          floor = existing.piso || undefined;
+          spaceType = existing.tipo_espacio || undefined;
+          guest = existing.nombre_huesped || undefined;
+          status = statusFromDatabase[existing.estado] ?? "free";
+        }
       }
     } catch {
       // Continuar con valores por defecto
@@ -1000,11 +1253,17 @@ export async function deleteRoom(
     console.warn("No se pudo registrar el evento de auditoría de eliminación previa:", evErr);
   }
 
-  // 3. Eliminar el registro de habitación
-  const { error } = await supabase
-    .from("habitaciones")
-    .delete()
-    .eq("id_habitacion", cleanId);
+  // 3. Eliminar el registro de zonas_comunes o habitaciones
+  const { error } =
+    spaceType === "zona_comun"
+      ? await supabase.from("zonas_comunes").delete().eq("id_zona_comun", cleanId)
+      : await supabase.from("habitaciones").delete().eq("id_habitacion", cleanId);
+
+  if (spaceType !== "zona_comun") {
+    await supabase.from("zonas_comunes").delete().eq("id_zona_comun", cleanId);
+  } else {
+    await supabase.from("habitaciones").delete().eq("id_habitacion", cleanId);
+  }
 
   if (error) {
     if (error.code === "23503") {
@@ -1288,6 +1547,16 @@ export async function startCleanerRoom(
       return;
     }
 
+    const { data: updatedZoneRows, error: directZoneError } = await supabase
+      .from("zonas_comunes")
+      .update({ estado: "limpieza", actualizado_en: new Date().toISOString() })
+      .eq("id_zona_comun", cleanRoomId)
+      .select("id_zona_comun");
+
+    if (!directZoneError && updatedZoneRows && updatedZoneRows.length > 0) {
+      return;
+    }
+
     throw new Error(
       "La función 'iniciar_limpieza_aseador' no está creada en tu base de datos de Supabase. " +
       "Por favor ejecuta el script 'supabase/patches/fix-iniciar-limpieza.sql' en el Editor SQL de Supabase para crearla."
@@ -1326,6 +1595,10 @@ export async function deleteStaff(id: string): Promise<void> {
   try {
     await supabase
       .from("habitaciones")
+      .update({ id_personal_asignado: null, tipo_limpieza_asignada: null })
+      .eq("id_personal_asignado", cleanId);
+    await supabase
+      .from("zonas_comunes")
       .update({ id_personal_asignado: null, tipo_limpieza_asignada: null })
       .eq("id_personal_asignado", cleanId);
     await supabase.from("asignaciones_habitacion").delete().eq("id_personal", cleanId);

@@ -3989,13 +3989,120 @@ html:not([data-theme="dark"]) .rooms-page .room-picker-divider {
   justify-content: space-between;
   background: var(--th-surface, #ffffff) !important;
   border: 1px solid var(--th-border, #e2e8f0) !important;
-  border-radius: 13px !important;
-  padding: 10px 12px !important;
-  box-shadow: var(--th-card-shadow, 0 3px 12px rgba(0, 0, 0, 0.04)) !important;
+  border-radius: 14px !important;
+  padding: 12px 14px !important;
+  box-shadow: var(--th-card-shadow, 0 4px 14px rgba(15, 23, 42, 0.05)) !important;
   color: var(--th-text-main, #1c2420) !important;
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.cleaner-room-card.is-unfinished.is-pending {
+  border-left: 4px solid #f59e0b !important;
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.28) 0%, var(--th-surface, #ffffff) 42%) !important;
+}
+
+.cleaner-room-card.is-unfinished.is-cleaning {
+  border-left: 4px solid #4f46e5 !important;
+  background: linear-gradient(180deg, rgba(224, 231, 255, 0.35) 0%, var(--th-surface, #ffffff) 42%) !important;
+}
+
+.cleaner-room-card.is-unfinished.is-overdue {
+  border-left: 4px solid #ef4444 !important;
+  background: linear-gradient(180deg, rgba(254, 226, 226, 0.35) 0%, var(--th-surface, #ffffff) 42%) !important;
+}
+
+html[data-theme="dark"] .cleaner-room-card.is-unfinished.is-pending,
+body[data-theme="dark"] .cleaner-room-card.is-unfinished.is-pending {
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.1) 0%, var(--th-surface, #141c18) 45%) !important;
+}
+
+html[data-theme="dark"] .cleaner-room-card.is-unfinished.is-cleaning,
+body[data-theme="dark"] .cleaner-room-card.is-unfinished.is-cleaning {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.12) 0%, var(--th-surface, #141c18) 45%) !important;
+}
+
+html[data-theme="dark"] .cleaner-room-card.is-unfinished.is-overdue,
+body[data-theme="dark"] .cleaner-room-card.is-unfinished.is-overdue {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.12) 0%, var(--th-surface, #141c18) 45%) !important;
+}
+
+.cleaner-room-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08) !important;
+}
+
+.cleaner-unfinished-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  margin-bottom: 8px;
+}
+
+.cleaner-unfinished-banner.is-pending {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #b45309;
+}
+
+.cleaner-unfinished-banner.is-cleaning {
+  background: rgba(79, 70, 229, 0.12);
+  border: 1px solid rgba(79, 70, 229, 0.28);
+  color: #4338ca;
+}
+
+.cleaner-unfinished-banner.is-overdue {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #b91c1c;
+}
+
+html[data-theme="dark"] .cleaner-unfinished-banner.is-pending,
+body[data-theme="dark"] .cleaner-unfinished-banner.is-pending {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+
+html[data-theme="dark"] .cleaner-unfinished-banner.is-cleaning,
+body[data-theme="dark"] .cleaner-unfinished-banner.is-cleaning {
+  background: rgba(99, 102, 241, 0.2);
+  color: #a5b4fc;
+}
+
+html[data-theme="dark"] .cleaner-unfinished-banner.is-overdue,
+body[data-theme="dark"] .cleaner-unfinished-banner.is-overdue {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.cleaner-unfinished-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.cleaner-unfinished-dot.is-pulsing {
+  animation: cleanerPulseDot 1.6s ease-in-out infinite;
+}
+
+@keyframes cleanerPulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
 }
 
 .cleaner-room-card .room-card-heading {
@@ -4041,12 +4148,20 @@ html:not([data-theme="dark"]) .rooms-page .room-picker-divider {
 
 /* Status pills inside cleaner room card */
 .cleaner-room-card .status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 9.5px;
   font-weight: 750;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 999px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.cleaner-room-card .status-pill .material-symbol {
+  font-size: 12px;
+  line-height: 1;
 }
 
 .cleaner-room-card .status-pill.status-finished {
@@ -10184,103 +10299,46 @@ html[data-theme="dark"] .cleaner-history-kpi-card.is-primary-kpi .cleaner-histor
   text-overflow: ellipsis;
 }
 
-/* 3. Toolbar: Search, Period Filter & View Switcher */
+/* 3. Toolbar: Compact Period Filter Segmented Bar */
 .cleaner-history-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: var(--th-surface, #ffffff);
-  border: 1px solid var(--th-border, #e2e8f0);
-  box-sizing: border-box;
-}
-
-.cleaner-history-search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1 1 240px;
-  min-width: 180px;
-  max-width: 320px;
-}
-
-.cleaner-history-search-icon {
-  position: absolute;
-  left: 10px;
-  font-size: 18px;
-  color: var(--th-text-muted, #64748b);
-  pointer-events: none;
-}
-
-.cleaner-history-search-input {
-  width: 100%;
-  height: 36px;
-  padding: 6px 30px 6px 34px;
-  font-size: 12px;
-  border-radius: 10px;
-  border: 1px solid var(--th-border, #e2e8f0);
-  background: var(--th-surface-subtle, #f8fafc);
-  color: var(--th-text-main, #1c2420);
-  outline: none;
-  transition: all 150ms ease;
-  box-sizing: border-box;
-}
-
-.cleaner-history-search-input:focus {
-  border-color: var(--th-accent, #4f46e5);
-  background: var(--th-surface, #ffffff);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
-}
-
-.cleaner-history-search-clear {
-  position: absolute;
-  right: 6px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: var(--th-text-muted, #64748b);
-  cursor: pointer;
-}
-
-.cleaner-history-search-clear:hover {
-  background: var(--th-surface, #e2e8f0);
-  color: var(--th-text-main, #1c2420);
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--th-surface, #ffffff);
+  border: 1px solid var(--th-border, #e2e8f0);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
 }
 
 .cleaner-history-filter-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 4px;
+  flex-wrap: nowrap;
 }
 
 .cleaner-history-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 6px 11px;
-  border-radius: 999px;
+  padding: 5px 10px;
+  border-radius: 8px;
   font-size: 11px;
   font-weight: 700;
-  border: 1px solid var(--th-border, #e2e8f0);
-  background: var(--th-surface-subtle, #f8fafc);
-  color: var(--th-text-secondary, #475569);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--th-text-secondary, #64748b);
   cursor: pointer;
-  transition: all 160ms ease;
+  transition: all 150ms ease;
   white-space: nowrap;
 }
 
 .cleaner-history-chip:hover {
-  border-color: var(--th-border-hover, #cbd5e1);
-  background: var(--th-surface, #ffffff);
+  background: var(--th-surface-subtle, #f1f5f9);
   color: var(--th-text-main, #1c2420);
 }
 
@@ -10288,18 +10346,19 @@ html[data-theme="dark"] .cleaner-history-kpi-card.is-primary-kpi .cleaner-histor
   background: var(--th-accent, #4338ca);
   color: #ffffff;
   border-color: var(--th-accent, #4338ca);
-  box-shadow: 0 2px 8px rgba(67, 56, 202, 0.25);
+  box-shadow: 0 2px 6px rgba(67, 56, 202, 0.24);
 }
 
 .cleaner-chip-count {
   font-size: 9.5px;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.08);
+  background: rgba(15, 23, 42, 0.07);
+  line-height: 1.2;
 }
 
 .cleaner-history-chip.is-active .cleaner-chip-count {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.24);
   color: #ffffff;
 }
 
@@ -10916,22 +10975,21 @@ html[data-theme="dark"] .cleaner-table-status-badge {
   }
 
   .cleaner-history-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    padding: 10px;
-  }
-
-  .cleaner-history-search-box {
-    max-width: 100%;
+    display: flex;
     width: 100%;
+    padding: 4px;
   }
 
   .cleaner-history-filter-strip {
     width: 100%;
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    padding-bottom: 2px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .cleaner-history-chip {
+    padding: 6px 6px;
+    font-size: 10.5px;
   }
 
   .cleaner-history-view-switcher {

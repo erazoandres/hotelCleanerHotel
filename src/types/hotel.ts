@@ -27,6 +27,8 @@ export interface CleanerRoom {
   detalles_limpieza: string | null;
   tipo_limpieza_asignada: string | null;
   fecha_limpieza_programada: string | null;
+  actualizado_en?: string | null;
+  asignado_en?: string | null;
 }
 
 export interface CleanerHistoryItem {

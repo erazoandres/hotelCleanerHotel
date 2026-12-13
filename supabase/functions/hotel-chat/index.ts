@@ -81,7 +81,10 @@ async function executeTool(
   args: ToolArgs,
 ) {
   if (name === "get_rooms_summary") {
-    const { data, error } = await supabase.from("habitaciones").select("estado");
+    const [{ data, error }, { data: zonesData }] = await Promise.all([
+      supabase.from("habitaciones").select("estado"),
+      supabase.from("zonas_comunes").select("estado"),
+    ]);
     if (error) throw error;
     const counts: Record<string, number> = {
       libre: 0,
@@ -93,8 +96,12 @@ async function executeTool(
     for (const room of data ?? []) {
       counts[room.estado] = (counts[room.estado] ?? 0) + 1;
     }
+    for (const zone of zonesData ?? []) {
+      counts[zone.estado] = (counts[zone.estado] ?? 0) + 1;
+    }
     return {
       total: data?.length ?? 0,
+      total_zonas_comunes: zonesData?.length ?? 0,
       estados: counts,
       ocupacion: data?.length
         ? `${Math.round(((counts.ocupada ?? 0) / data.length) * 100)}%`
@@ -107,12 +114,30 @@ async function executeTool(
       ? args.room_number.trim().slice(0, 40)
       : "";
     if (!roomNumber) throw new Error("Indica un número de habitación válido.");
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("habitaciones")
       .select("id_habitacion, estado, nombre_huesped, plan_limpieza, detalles_limpieza, id_personal_asignado, tipo_limpieza_asignada")
       .eq("id_habitacion", roomNumber)
       .maybeSingle();
     if (error) throw error;
+    if (!data) {
+      const { data: zoneData, error: zoneError } = await supabase
+        .from("zonas_comunes")
+        .select("id_zona_comun, estado, plan_limpieza, detalles_limpieza, id_personal_asignado, tipo_limpieza_asignada")
+        .eq("id_zona_comun", roomNumber)
+        .maybeSingle();
+      if (!zoneError && zoneData) {
+        data = {
+          id_habitacion: zoneData.id_zona_comun,
+          estado: zoneData.estado,
+          nombre_huesped: null,
+          plan_limpieza: zoneData.plan_limpieza,
+          detalles_limpieza: zoneData.detalles_limpieza,
+          id_personal_asignado: zoneData.id_personal_asignado,
+          tipo_limpieza_asignada: zoneData.tipo_limpieza_asignada,
+        };
+      }
+    }
     if (!data) return { encontrado: false, mensaje: "No Registrado" };
 
     let staffName = null;
@@ -132,13 +157,27 @@ async function executeTool(
     const requestedStatus = typeof args.status === "string" ? args.status : "";
     const databaseStatus = statusNames[requestedStatus];
     if (!databaseStatus) throw new Error("El estado solicitado no es válido.");
-    const { data, error } = await supabase
-      .from("habitaciones")
-      .select("id_habitacion, estado, nombre_huesped, id_personal_asignado")
-      .eq("estado", databaseStatus)
-      .order("id_habitacion");
+    const [{ data, error }, { data: zonesData }] = await Promise.all([
+      supabase
+        .from("habitaciones")
+        .select("id_habitacion, estado, nombre_huesped, id_personal_asignado")
+        .eq("estado", databaseStatus)
+        .order("id_habitacion"),
+      supabase
+        .from("zonas_comunes")
+        .select("id_zona_comun, estado, id_personal_asignado")
+        .eq("estado", databaseStatus)
+        .order("id_zona_comun"),
+    ]);
     if (error) throw error;
-    return { total: data?.length ?? 0, habitaciones: data ?? [] };
+    const mappedZones = (zonesData ?? []).map((z) => ({
+      id_habitacion: z.id_zona_comun,
+      estado: z.estado,
+      nombre_huesped: null,
+      id_personal_asignado: z.id_personal_asignado,
+    }));
+    const combined = [...(data ?? []), ...mappedZones];
+    return { total: combined.length, habitaciones: combined };
   }
 
   if (name === "get_staff_list") {

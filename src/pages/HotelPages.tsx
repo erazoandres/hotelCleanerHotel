@@ -593,10 +593,17 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const isReassignedOrRescheduledFromFinished =
+      roomStatus === "finished" &&
+      status === "finished" &&
+      Boolean(staffId) &&
+      (staffId !== (assignment?.staffId ?? "") || scheduledCleaningDate !== roomScheduledCleaningDate);
     const effectiveStatus: RoomStatus =
-      isCommonArea && (status === "free" || status === "occupied")
+      isReassignedOrRescheduledFromFinished
         ? "pending"
-        : status;
+        : isCommonArea && (status === "free" || status === "occupied")
+          ? "pending"
+          : status;
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -618,8 +625,8 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
       });
 
       const changes: string[] = [];
-      if (previousStatus !== status) {
-        changes.push(`Estado: ${statusLabels[previousStatus] ?? previousStatus} → ${statusLabels[status] ?? status}`);
+      if (previousStatus !== effectiveStatus) {
+        changes.push(`Estado: ${statusLabels[previousStatus] ?? previousStatus} → ${statusLabels[effectiveStatus] ?? effectiveStatus}`);
       }
       const cleanGuest = guest.trim() || null;
       const prevGuest = roomGuest.trim() || null;
@@ -810,12 +817,28 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
             disabled={!isEditing || saving}
             type="date"
             value={scheduledCleaningDate}
-            onChange={(event) => setScheduledCleaningDate(event.target.value)}
+            onChange={(event) => {
+              const nextDate = event.target.value;
+              setScheduledCleaningDate(nextDate);
+              if (status === "finished" && nextDate && staffId) {
+                setStatus("pending");
+              }
+            }}
           />
         </label>
         <label>
           Personal asignado
-          <select disabled={!isEditing || saving} value={staffId} onChange={(event) => setStaffId(event.target.value)}>
+          <select
+            disabled={!isEditing || saving}
+            value={staffId}
+            onChange={(event) => {
+              const nextStaffId = event.target.value;
+              setStaffId(nextStaffId);
+              if (status === "finished" && nextStaffId) {
+                setStatus("pending");
+              }
+            }}
+          >
             <option value="">Sin asignar</option>
             {state.staff.map((person) => (
               <option key={person.id} value={person.id}>{person.name}</option>
@@ -1539,6 +1562,30 @@ function CreateSpaceOrFloorModal({
   );
 }
 
+type RoomInventoryStatusFilter = "all" | "free_clean" | "free_dirty" | "cleaning";
+
+function matchesInventoryStatusFilter(
+  roomId: string,
+  filter: RoomInventoryStatusFilter,
+  state: Pick<RemoteHotelState, "rooms" | "guests" | "spaceTypes">,
+): boolean {
+  if (filter === "all") return true;
+  const status = state.rooms[roomId] ?? "unknown";
+  const hasGuest = Boolean(state.guests[roomId]?.trim());
+  const isCommonArea = state.spaceTypes[roomId] === "zona_comun";
+
+  switch (filter) {
+    case "free_clean":
+      return !isCommonArea && !hasGuest && (status === "free" || status === "finished");
+    case "free_dirty":
+      return !isCommonArea && !hasGuest && status === "pending";
+    case "cleaning":
+      return status === "cleaning";
+    default:
+      return true;
+  }
+}
+
 export function RoomsPage() {
   const { state, loading, error, refresh } = useHotelData();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1546,7 +1593,8 @@ export function RoomsPage() {
   const [selectedRoom, setSelectedRoom] = useState<string | null>(roomParam);
   const [search, setSearch] = useState("");
   const [selectedFilter, setSelectedFilter] = useState<string>("all");
-  const [spaceCategoryFilter, setSpaceCategoryFilter] = useState<"all" | "habitacion" | "zona_comun">("all");
+  const [spaceCategoryFilter, setSpaceCategoryFilter] = useState<"habitacion" | "zona_comun">("habitacion");
+  const [statusFilter, setStatusFilter] = useState<RoomInventoryStatusFilter>("all");
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   useEffect(() => {
@@ -1592,8 +1640,7 @@ export function RoomsPage() {
     return roomIds.filter((id) => state.spaceTypes[id] !== "zona_comun").length;
   }, [roomIds, state.spaceTypes]);
 
-  const visibleRoomIds = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
+  const categoryAndFloorRoomIds = useMemo(() => {
     return roomIds.filter((roomId) => {
       const isCommonArea = state.spaceTypes[roomId] === "zona_comun";
       const roomFloor = state.floors[roomId] || detectFloor(roomId, undefined, isCommonArea);
@@ -1615,6 +1662,35 @@ export function RoomsPage() {
         return false;
       }
 
+      return true;
+    });
+  }, [roomIds, selectedFilter, spaceCategoryFilter, state.floors, state.spaceTypes]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<RoomInventoryStatusFilter, number> = {
+      all: categoryAndFloorRoomIds.length,
+      free_clean: 0,
+      free_dirty: 0,
+      cleaning: 0,
+    };
+    for (const id of categoryAndFloorRoomIds) {
+      if (matchesInventoryStatusFilter(id, "free_clean", state)) counts.free_clean += 1;
+      if (matchesInventoryStatusFilter(id, "free_dirty", state)) counts.free_dirty += 1;
+      if (matchesInventoryStatusFilter(id, "cleaning", state)) counts.cleaning += 1;
+    }
+    return counts;
+  }, [categoryAndFloorRoomIds, state]);
+
+  const visibleRoomIds = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return categoryAndFloorRoomIds.filter((roomId) => {
+      if (!matchesInventoryStatusFilter(roomId, statusFilter, state)) {
+        return false;
+      }
+
+      const isCommonArea = state.spaceTypes[roomId] === "zona_comun";
+      const roomFloor = state.floors[roomId] || detectFloor(roomId, undefined, isCommonArea);
+
       return !query || [
         roomId,
         state.guests[roomId] ?? "",
@@ -1624,7 +1700,7 @@ export function RoomsPage() {
         isCommonArea ? "zona comun común estructura" : "habitacion estándar normal",
       ].some((value) => value.toLocaleLowerCase().includes(query));
     });
-  }, [roomIds, search, selectedFilter, spaceCategoryFilter, state.assignedCleanings, state.floors, state.guests, state.servicePlans, state.spaceTypes]);
+  }, [categoryAndFloorRoomIds, search, state, statusFilter]);
 
   const legacyRoomCount = useMemo(() => {
     try {
@@ -1735,13 +1811,6 @@ export function RoomsPage() {
               <div className="rooms-category-segmented" role="group" aria-label="Filtrar por categoría">
                 <button
                   type="button"
-                  className={`rooms-segmented-item ${spaceCategoryFilter === "all" ? "is-active" : ""}`}
-                  onClick={() => setSpaceCategoryFilter("all")}
-                >
-                  Todos <span className="segmented-count">{roomIds.length}</span>
-                </button>
-                <button
-                  type="button"
                   className={`rooms-segmented-item ${spaceCategoryFilter === "habitacion" ? "is-active" : ""}`}
                   onClick={() => setSpaceCategoryFilter("habitacion")}
                 >
@@ -1804,9 +1873,53 @@ export function RoomsPage() {
                 </div>
               </div>
             )}
+            {/* Fila de Estado de Habitaciones (Libres limpias / Libres sucias / En limpieza) */}
+            <div className="rooms-status-compact-row" role="tablist" aria-label="Filtrar por estado de habitación">
+              <span className="rooms-floors-hint">Estado:</span>
+              <div className="rooms-floors-chips-scroll">
+                {(
+                  [
+                    { key: "all", label: "Todos", icon: "apps", toneClass: "" },
+                    { key: "free_clean", label: "Libres limpias", icon: "check_circle", toneClass: "is-free-clean" },
+                    { key: "free_dirty", label: "Libres sucias", icon: "cleaning_services", toneClass: "is-free-dirty" },
+                    { key: "cleaning", label: "En limpieza", icon: "mop", toneClass: "is-cleaning" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === opt.key}
+                    className={`rooms-status-chip ${opt.toneClass} ${statusFilter === opt.key ? "is-active" : ""}`.trim()}
+                    onClick={() => setStatusFilter(opt.key)}
+                  >
+                    <span className="material-symbol" aria-hidden="true">{opt.icon}</span>
+                    <span>{opt.label}</span>
+                    <span className="floor-count-bubble">{statusCounts[opt.key]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
           {visibleRoomIds.length === 0 ? (
-            <p className="empty-state">No hay espacios que coincidan con la búsqueda o filtro seleccionado.</p>
+            <div className="empty-state">
+              <p>No hay espacios que coincidan con la búsqueda o filtro seleccionado.</p>
+              {(statusFilter !== "all" || selectedFilter !== "all" || spaceCategoryFilter !== "habitacion" || search) && (
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  style={{ marginTop: 10 }}
+                  onClick={() => {
+                    setStatusFilter("all");
+                    setSelectedFilter("all");
+                    setSpaceCategoryFilter("habitacion");
+                    setSearch("");
+                  }}
+                >
+                  Limpiar filtros
+                </button>
+              )}
+            </div>
           ) : (
             <div className="room-picker-grid">
               {(() => {
@@ -2853,8 +2966,6 @@ export function StaffPage() {
   const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [staffFilter, setStaffFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "on_shift" | "off_shift" | "has_account">("all");
   const [showCreateForm, setShowCreateForm] = useState(false);
   const selectedStaffId = useMemo(() => {
     if (staffParamId) {
@@ -3007,22 +3118,7 @@ export function StaffPage() {
     () => reportRows.filter((r) => r.category === "Jornada").reduce((total, row) => total + (row.hours ?? 0), 0),
     [reportRows]
   );
-  const staffOnShiftCount = state.staff.filter((person) =>
-    state.attendance.some((record) => record.staffId === person.id && !record.checkOut),
-  ).length;
-  const staffOffShiftCount = state.staff.length - staffOnShiftCount;
-  const staffWithAccountCount = state.staff.filter((person) => person.hasAccount).length;
-
-  const visibleStaff = state.staff.filter((person) => {
-    const isOnShift = state.attendance.some((record) => record.staffId === person.id && !record.checkOut);
-    if (statusFilter === "on_shift" && !isOnShift) return false;
-    if (statusFilter === "off_shift" && isOnShift) return false;
-    if (statusFilter === "has_account" && !person.hasAccount) return false;
-
-    const query = staffFilter.trim().toLocaleLowerCase("es");
-    return !query || [person.name, person.contact, person.email ?? ""]
-      .some((value) => value.toLocaleLowerCase("es").includes(query));
-  });
+  const visibleStaff = state.staff;
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -3644,77 +3740,6 @@ export function StaffPage() {
           </div>
         ) : (
           <div className="staff-compact-hub">
-            {/* Barra de Controles y Filtros */}
-            <div className="staff-controls-bar">
-              <div className="staff-filter-tabs" role="tablist" aria-label="Filtrar personal">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === "all"}
-                  className={`staff-filter-tab ${statusFilter === "all" ? "is-active" : ""}`}
-                  onClick={() => setStatusFilter("all")}
-                >
-                  <span>Todos</span>
-                  <span className="staff-tab-count">{state.staff.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === "on_shift"}
-                  className={`staff-filter-tab on-shift-tab ${statusFilter === "on_shift" ? "is-active" : ""}`}
-                  onClick={() => setStatusFilter("on_shift")}
-                >
-                  <span className="staff-tab-dot-shift" aria-hidden="true" />
-                  <span>En turno</span>
-                  <span className="staff-tab-count">{staffOnShiftCount}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === "off_shift"}
-                  className={`staff-filter-tab ${statusFilter === "off_shift" ? "is-active" : ""}`}
-                  onClick={() => setStatusFilter("off_shift")}
-                >
-                  <span>Fuera de turno</span>
-                  <span className="staff-tab-count">{staffOffShiftCount}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === "has_account"}
-                  className={`staff-filter-tab ${statusFilter === "has_account" ? "is-active" : ""}`}
-                  onClick={() => setStatusFilter("has_account")}
-                >
-                  <span>Con acceso activo</span>
-                  <span className="staff-tab-count">{staffWithAccountCount}</span>
-                </button>
-              </div>
-
-              <div className="staff-right-tools">
-                <Avatar3DStylePicker variant="dropdown" />
-                <label className="staff-search-box">
-                  <span className="material-symbol search-icon" aria-hidden="true">search</span>
-                  <span className="sr-only">Buscar personal</span>
-                  <input
-                    type="search"
-                    value={staffFilter}
-                    onChange={(event) => setStaffFilter(event.target.value)}
-                    placeholder="Buscar por nombre, teléfono o correo..."
-                  />
-                  {staffFilter && (
-                    <button
-                      type="button"
-                      className="search-clear-button"
-                      onClick={() => setStaffFilter("")}
-                      aria-label="Limpiar búsqueda"
-                    >
-                      <span className="material-symbol" aria-hidden="true">close</span>
-                    </button>
-                  )}
-                </label>
-              </div>
-            </div>
-
             {state.staff.length === 0 ? (
               <div className="staff-directory-empty">
                 <span className="material-symbol" aria-hidden="true">person_add</span>
@@ -3724,8 +3749,6 @@ export function StaffPage() {
                   Agregar primera persona
                 </button>
               </div>
-            ) : visibleStaff.length === 0 ? (
-              <p className="staff-search-empty">No encontramos personal con “{staffFilter}”. Prueba con otro dato.</p>
             ) : (
               <div className="staff-table-wrap">
                 <table className="staff-table-compact">
@@ -4113,39 +4136,6 @@ function formatFriendlyDateTime(value: string | null | undefined): string {
   }).format(date);
 }
 
-function formatShiftDateHeader(dateStr: string): string {
-  if (dateStr === "Reciente") return "Registros Recientes";
-  const date = new Date(`${dateStr}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return dateStr;
-  const now = new Date();
-  const isToday = date.toDateString() === now.toDateString();
-  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  const isYesterday = date.toDateString() === yesterday.toDateString();
-
-  const formatted = new Intl.DateTimeFormat("es", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(date);
-
-  const capitalized = formatted.charAt(0).toUpperCase() + formatted.slice(1);
-  if (isToday) return `Hoy — ${capitalized}`;
-  if (isYesterday) return `Ayer — ${capitalized}`;
-  return capitalized;
-}
-
-function formatTimeOnly(value: string | null | undefined): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("es", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  }).format(date);
-}
-
 type CleanerTab = "jornada" | "nomina" | "perfil";
 
 export function CleanerPortal() {
@@ -4162,11 +4152,7 @@ export function CleanerPortal() {
 
   // Tabs: Jornada, Nómina/Historial, Mi Perfil
   const [activeTab, setActiveTab] = useState<CleanerTab>("jornada");
-  const [roomFilter, setRoomFilter] = useState<"all" | "cleaning" | "pending" | "finished">("all");
-  const [payrollView, setPayrollView] = useState<"rooms" | "shifts" | "table">("rooms");
-  const [historySearch, setHistorySearch] = useState("");
-  const [historyPeriod, setHistoryPeriod] = useState<"all" | "today" | "week" | "biweek">("all");
-  const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set());
+  const [historyPeriod, setHistoryPeriod] = useState<"today" | "week" | "biweek">("biweek");
 
   const [startedRooms, setStartedRooms] = useState<Set<string>>(() => {
     try {
@@ -4321,6 +4307,7 @@ export function CleanerPortal() {
         detalles_limpieza: "Habitación entregada limpia y desinfectada.",
         tipo_limpieza_asignada: "General",
         fecha_limpieza_programada: todayIso,
+        actualizado_en: todayIso,
       },
     ];
 
@@ -4413,7 +4400,7 @@ export function CleanerPortal() {
       setRooms((prev) =>
         prev.map((r) =>
           r.id_habitacion === roomId
-            ? { ...r, estado: "finalizado" }
+            ? { ...r, estado: "finalizado", actualizado_en: new Date().toISOString() }
             : r
         )
       );
@@ -4450,28 +4437,81 @@ export function CleanerPortal() {
     setLoading(false);
   }
 
-  // Room status derivations
-  const finishedRooms = useMemo(
-    () => rooms.filter((r) => r.estado === "finalizado" || statusFromDb(r.estado) === "finished"),
-    [rooms]
-  );
+  // Room status & daily shift derivations
+  const todayStr = localDateValue(new Date(now));
+
+  const latestHistoryDateByRoom = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of history) {
+      const dateStr = toLocalDateStr(item.creado_en);
+      if (!dateStr) continue;
+      const existing = map.get(item.id_habitacion);
+      if (!existing || dateStr > existing) {
+        map.set(item.id_habitacion, dateStr);
+      }
+    }
+    return map;
+  }, [history]);
+
+  // Ocultar habitaciones finalizadas en días anteriores (se conservan en Historial y Nómina)
+  const jornadaRooms = useMemo(() => {
+    return rooms.filter((r) => {
+      const isFinished = r.estado === "finalizado" || statusFromDb(r.estado) === "finished";
+      if (!isFinished) return true;
+      const completedDate =
+        toLocalDateStr(r.actualizado_en) ?? latestHistoryDateByRoom.get(r.id_habitacion) ?? null;
+      return !completedDate || completedDate >= todayStr;
+    });
+  }, [rooms, latestHistoryDateByRoom, todayStr]);
+
+  const isRoomOverdue = (room: CleanerRoom) => {
+    const scheduledDate = toLocalDateStr(room.fecha_limpieza_programada);
+    if (scheduledDate) return scheduledDate < todayStr;
+    const assignedDate = toLocalDateStr(room.asignado_en ?? room.actualizado_en);
+    return Boolean(assignedDate && assignedDate < todayStr);
+  };
+
   const activeRooms = useMemo(
-    () => rooms.filter((r) => !finishedRooms.includes(r) && startedRooms.has(r.id_habitacion)),
-    [rooms, finishedRooms, startedRooms]
+    () =>
+      jornadaRooms.filter(
+        (r) =>
+          r.estado !== "finalizado" &&
+          statusFromDb(r.estado) !== "finished" &&
+          (r.estado === "limpieza" || statusFromDb(r.estado) === "cleaning" || startedRooms.has(r.id_habitacion))
+      ),
+    [jornadaRooms, startedRooms]
+  );
+  const overdueRooms = useMemo(
+    () =>
+      jornadaRooms.filter(
+        (r) =>
+          r.estado !== "finalizado" &&
+          statusFromDb(r.estado) !== "finished" &&
+          r.estado !== "limpieza" &&
+          statusFromDb(r.estado) !== "cleaning" &&
+          !startedRooms.has(r.id_habitacion) &&
+          isRoomOverdue(r)
+      ),
+    [jornadaRooms, startedRooms, todayStr]
   );
   const pendingRooms = useMemo(
-    () => rooms.filter((r) => !finishedRooms.includes(r) && !startedRooms.has(r.id_habitacion)),
-    [rooms, finishedRooms, startedRooms]
+    () =>
+      jornadaRooms.filter(
+        (r) =>
+          r.estado !== "finalizado" &&
+          statusFromDb(r.estado) !== "finished" &&
+          r.estado !== "limpieza" &&
+          statusFromDb(r.estado) !== "cleaning" &&
+          !startedRooms.has(r.id_habitacion) &&
+          !isRoomOverdue(r)
+      ),
+    [jornadaRooms, startedRooms, todayStr]
   );
 
-  const progressPercent = rooms.length > 0 ? Math.round((finishedRooms.length / rooms.length) * 100) : 0;
-
-  const filteredRooms = useMemo(() => {
-    if (roomFilter === "cleaning") return activeRooms;
-    if (roomFilter === "pending") return pendingRooms;
-    if (roomFilter === "finished") return finishedRooms;
-    return rooms;
-  }, [rooms, roomFilter, activeRooms, pendingRooms, finishedRooms]);
+  const filteredRooms = useMemo(
+    () => [...activeRooms, ...overdueRooms, ...pendingRooms],
+    [activeRooms, overdueRooms, pendingRooms]
+  );
 
   // Financial / Payroll derivations
   const RATE_PER_ROOM = 18000; // COP
@@ -4510,15 +4550,6 @@ export function CleanerPortal() {
     const isFirstHalf = now.getDate() <= 15;
 
     return history.filter((item) => {
-      // Search query
-      if (historySearch.trim()) {
-        const q = historySearch.toLowerCase().trim();
-        const matchesRoom = item.id_habitacion.toLowerCase().includes(q);
-        const matchesType = (item.tipo_limpieza || "").toLowerCase().includes(q);
-        const matchesId = item.id_trabajo.toString().includes(q);
-        if (!matchesRoom && !matchesType && !matchesId) return false;
-      }
-
       // Period filter
       if (historyPeriod === "today") {
         return Boolean(item.creado_en && item.creado_en.startsWith(todayStr));
@@ -4536,7 +4567,7 @@ export function CleanerPortal() {
 
       return true;
     });
-  }, [history, historySearch, historyPeriod]);
+  }, [history, historyPeriod]);
 
   const totalFilteredEarnings = filteredHistory.length * RATE_PER_ROOM;
   const filteredHoursEstimated = (filteredHistory.length * 0.45).toFixed(1);
@@ -4551,18 +4582,6 @@ export function CleanerPortal() {
     }
     return map;
   }, [filteredHistory]);
-
-  const toggleDayExpansion = (dayKey: string) => {
-    setExpandedDays((prev) => {
-      const next = new Set(prev);
-      if (next.has(dayKey)) {
-        next.delete(dayKey);
-      } else {
-        next.add(dayKey);
-      }
-      return next;
-    });
-  };
 
   return (
     <main className={!profile ? "auth-page cleaner-auth-page" : "cleaner-app-viewport"}>
@@ -4650,52 +4669,8 @@ export function CleanerPortal() {
           {/* TAB 1: JORNADA (HABITACIONES) */}
           {activeTab === "jornada" && (
             <div className="cleaner-tab-content">
-              {/* Responsive Controls Row (Progress & Filters) */}
-              <div className="cleaner-controls-row">
-                <div className="cleaner-progress-card">
-                  <div className="cleaner-progress-header">
-                    <span>Progreso del turno</span>
-                    <strong>{finishedRooms.length} de {rooms.length} ({progressPercent}%)</strong>
-                  </div>
-                  <div className="cleaner-progress-track">
-                    <div className="cleaner-progress-fill" style={{ width: `${progressPercent}%` }} />
-                  </div>
-                </div>
-
-                <div className="cleaner-filter-strip">
-                  <button
-                    type="button"
-                    className={`cleaner-filter-chip ${roomFilter === "all" ? "is-active" : ""}`}
-                    onClick={() => setRoomFilter("all")}
-                  >
-                    Todas ({rooms.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cleaner-filter-chip ${roomFilter === "cleaning" ? "is-active" : ""}`}
-                    onClick={() => setRoomFilter("cleaning")}
-                  >
-                    En Curso ({activeRooms.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cleaner-filter-chip ${roomFilter === "pending" ? "is-active" : ""}`}
-                    onClick={() => setRoomFilter("pending")}
-                  >
-                    Pendientes ({pendingRooms.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`cleaner-filter-chip ${roomFilter === "finished" ? "is-active" : ""}`}
-                    onClick={() => setRoomFilter("finished")}
-                  >
-                    Finalizadas ({finishedRooms.length})
-                  </button>
-                </div>
-              </div>
-
               {/* Active Room Hero Card */}
-              {activeRooms.length > 0 && roomFilter !== "pending" && roomFilter !== "finished" && (
+              {activeRooms.length > 0 && (
                 <div className="cleaner-active-hero-card">
                   <div className="cleaner-active-hero-header">
                     <span className="cleaner-active-badge">
@@ -4739,16 +4714,18 @@ export function CleanerPortal() {
 
               {/* Room Grid / List */}
               {filteredRooms.length === 0 ? (
-                <p className="empty-state">No hay habitaciones asignadas en esta categoría.</p>
+                <p className="empty-state">No hay habitaciones pendientes o en limpieza en este momento.</p>
               ) : (
                 <section className="room-grid cleaner-room-grid">
                   {filteredRooms.map((room) => {
-                    const isFinished = room.estado === "finalizado" || statusFromDb(room.estado) === "finished";
-                    const isCleaning = !isFinished && startedRooms.has(room.id_habitacion);
-                    const displayStatus: RoomStatus = isFinished ? "finished" : isCleaning ? "cleaning" : "pending";
+                    const isCleaning = room.estado === "limpieza" || statusFromDb(room.estado) === "cleaning" || startedRooms.has(room.id_habitacion);
+                    const isOverdue = !isCleaning && isRoomOverdue(room);
+                    const displayStatus: RoomStatus = isCleaning ? "cleaning" : "pending";
+                    const cardToneClass = isOverdue ? "is-overdue" : isCleaning ? "is-cleaning" : "is-pending";
+                    const overdueRefDate = toLocalDateStr(room.fecha_limpieza_programada) ?? toLocalDateStr(room.asignado_en ?? room.actualizado_en);
 
                     return (
-                      <article className="room-card cleaner-room-card" key={room.id_habitacion}>
+                      <article className={`room-card cleaner-room-card is-unfinished ${cardToneClass}`} key={room.id_habitacion}>
                         <div className="room-card-heading">
                           <div
                             role="button"
@@ -4769,10 +4746,32 @@ export function CleanerPortal() {
                               <span className="material-symbol room-title-hover-icon" aria-hidden="true">open_in_new</span>
                             </h2>
                           </div>
-                          <span className={`status-pill status-${displayStatus}`}>
-                            {statusLabels[displayStatus] || (isCleaning ? "En limpieza" : "Por atender")}
+                          {isOverdue ? (
+                            <span className="status-pill status-overdue">
+                              <span className="material-symbol" aria-hidden="true">warning</span>
+                              Vencida
+                            </span>
+                          ) : (
+                            <span className={`status-pill status-${displayStatus}`}>
+                              <span className="material-symbol" aria-hidden="true">
+                                {isCleaning ? "mop" : "pending_actions"}
+                              </span>
+                              {statusLabels[displayStatus] || (isCleaning ? "En limpieza" : "Por atender")}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className={`cleaner-unfinished-banner ${cardToneClass}`} role="status">
+                          <span className={`cleaner-unfinished-dot ${isCleaning ? "is-pulsing" : ""}`} aria-hidden="true" />
+                          <span>
+                            {isOverdue
+                              ? "Sin finalizar · Limpieza vencida"
+                              : isCleaning
+                                ? "Sin finalizar · En limpieza activa"
+                                : "Sin finalizar · Pendiente por iniciar"}
                           </span>
                         </div>
+
                         <dl className="details-list cleaner-room-details-list">
                           <div>
                             <dt>Huésped</dt>
@@ -4784,6 +4783,14 @@ export function CleanerPortal() {
                               <span className="cleaner-plan-badge">{formatPlanName(room.plan_limpieza)}</span>
                             </dd>
                           </div>
+                          {isOverdue && overdueRefDate && (
+                            <div className="cleaner-details-fullrow">
+                              <dt>Asignación</dt>
+                              <dd className="cleaner-overdue-note">
+                                Vencida desde el {formatDateOnly(new Date(`${overdueRefDate}T00:00:00`))}
+                              </dd>
+                            </div>
+                          )}
                           {room.detalles_limpieza && (
                             <div className="cleaner-details-fullrow">
                               <dt>Detalles</dt>
@@ -4792,7 +4799,7 @@ export function CleanerPortal() {
                           )}
                         </dl>
                         <div className="cleaner-card-actions">
-                          {!isCleaning && !isFinished && (
+                          {!isCleaning ? (
                             <button
                               type="button"
                               className="button button-primary cleaner-action-btn"
@@ -4802,8 +4809,7 @@ export function CleanerPortal() {
                               <span className="material-symbol" aria-hidden="true">play_arrow</span>
                               {busyRoom === room.id_habitacion ? "Iniciando…" : "Iniciar Limpieza"}
                             </button>
-                          )}
-                          {isCleaning && (
+                          ) : (
                             <button
                               type="button"
                               className="button button-primary cleaner-action-btn cleaner-finish-btn"
@@ -4813,12 +4819,6 @@ export function CleanerPortal() {
                               <span className="material-symbol" aria-hidden="true">check_circle</span>
                               <span>{busyRoom === room.id_habitacion ? "Finalizando…" : "Finalizar Servicio de Limpieza"}</span>
                             </button>
-                          )}
-                          {isFinished && (
-                            <div className="cleaner-completed-badge">
-                              <span className="material-symbol" aria-hidden="true">task_alt</span>
-                              <span>Servicio finalizado</span>
-                            </div>
                           )}
                         </div>
                       </article>
@@ -4868,7 +4868,7 @@ export function CleanerPortal() {
                     ${totalFilteredEarnings.toLocaleString("es-CO")} <small>COP</small>
                   </div>
                   <div className="cleaner-history-kpi-sub">
-                    {historyPeriod !== "all" || historySearch.trim()
+                    {historyPeriod !== "biweek"
                       ? `Filtrado (${filteredHistory.length} servicios)`
                       : "Periodo quincenal activo"}
                   </div>
@@ -4923,42 +4923,9 @@ export function CleanerPortal() {
                 </div>
               </div>
 
-              {/* 3. Controls & Filter Ribbon */}
+              {/* 3. Compact Period Filter Toolbar */}
               <div className="cleaner-history-toolbar">
-                {/* Search Input */}
-                <div className="cleaner-history-search-box">
-                  <span className="material-symbol cleaner-history-search-icon" aria-hidden="true">search</span>
-                  <input
-                    type="text"
-                    placeholder="Buscar habitación, servicio o # folio..."
-                    value={historySearch}
-                    onChange={(e) => setHistorySearch(e.target.value)}
-                    className="cleaner-history-search-input"
-                    aria-label="Buscar en historial de aseo"
-                  />
-                  {historySearch && (
-                    <button
-                      type="button"
-                      className="cleaner-history-search-clear"
-                      onClick={() => setHistorySearch("")}
-                      title="Borrar búsqueda"
-                      aria-label="Borrar búsqueda"
-                    >
-                      <span className="material-symbol" aria-hidden="true">close</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Period Filter Chips */}
                 <div className="cleaner-history-filter-strip" role="group" aria-label="Filtrar por periodo">
-                  <button
-                    type="button"
-                    className={`cleaner-history-chip ${historyPeriod === "all" ? "is-active" : ""}`}
-                    onClick={() => setHistoryPeriod("all")}
-                  >
-                    <span>Todos</span>
-                    <span className="cleaner-chip-count">{history.length}</span>
-                  </button>
                   <button
                     type="button"
                     className={`cleaner-history-chip ${historyPeriod === "today" ? "is-active" : ""}`}
@@ -4984,40 +4951,9 @@ export function CleanerPortal() {
                     <span className="cleaner-chip-count">{periodCounts.biweek}</span>
                   </button>
                 </div>
-
-                {/* View Switcher: Habitaciones / Jornadas / Tabla */}
-                <div className="cleaner-history-view-switcher" role="group" aria-label="Modo de visualización">
-                  <button
-                    type="button"
-                    className={`cleaner-view-btn ${payrollView === "rooms" ? "is-active" : ""}`}
-                    onClick={() => setPayrollView("rooms")}
-                    title="Vista en tarjetas de habitación"
-                  >
-                    <span className="material-symbol" aria-hidden="true">grid_view</span>
-                    <span className="cleaner-view-btn-label">Cuartos ({filteredHistory.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`cleaner-view-btn ${payrollView === "shifts" ? "is-active" : ""}`}
-                    onClick={() => setPayrollView("shifts")}
-                    title="Vista agrupada por jornadas"
-                  >
-                    <span className="material-symbol" aria-hidden="true">event_note</span>
-                    <span className="cleaner-view-btn-label">Jornadas ({Object.keys(filteredHistoryByDate).length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`cleaner-view-btn ${payrollView === "table" ? "is-active" : ""}`}
-                    onClick={() => setPayrollView("table")}
-                    title="Vista en tabla resumida"
-                  >
-                    <span className="material-symbol" aria-hidden="true">table_rows</span>
-                    <span className="cleaner-view-btn-label">Tabla</span>
-                  </button>
-                </div>
               </div>
 
-              {/* 4. Content Area according to view */}
+              {/* 4. Content Area: Vista en Tabla permanente */}
               {historyLoading ? (
                 <div className="cleaner-history-loading">
                   <span className="material-symbol is-spinning" aria-hidden="true">progress_activity</span>
@@ -5026,163 +4962,31 @@ export function CleanerPortal() {
               ) : filteredHistory.length === 0 ? (
                 <div className="cleaner-history-empty-card">
                   <span className="material-symbol cleaner-history-empty-icon" aria-hidden="true">
-                    {history.length === 0 ? "receipt_long" : "search_off"}
+                    {history.length === 0 ? "receipt_long" : "event_busy"}
                   </span>
                   <h3>
                     {history.length === 0
                       ? "Aún no hay habitaciones registradas en este periodo"
-                      : "No se encontraron limpiezas con estos filtros"}
+                      : "No se encontraron limpiezas en este periodo"}
                   </h3>
                   <p>
                     {history.length === 0
                       ? "A medida que marques habitaciones como finalizadas en tu jornada, aparecerán aquí con su valor liquidado."
-                      : `No hay registros que coincidan con "${historySearch}" o el periodo seleccionado.`}
+                      : "No hay registros completados para el rango de fechas seleccionado."}
                   </p>
-                  {(historySearch.trim() || historyPeriod !== "all") && (
+                  {historyPeriod !== "biweek" && (
                     <button
                       type="button"
                       className="button button-secondary"
-                      onClick={() => {
-                        setHistorySearch("");
-                        setHistoryPeriod("all");
-                      }}
+                      onClick={() => setHistoryPeriod("biweek")}
                     >
                       <span className="material-symbol" aria-hidden="true">restart_alt</span>
-                      <span>Restablecer filtros</span>
+                      <span>Ver esta quincena</span>
                     </button>
                   )}
                 </div>
-              ) : payrollView === "rooms" ? (
-                /* VIEW A: Grid de Tarjetas de Habitación */
-                <div className="cleaner-history-cards-grid">
-                  {filteredHistory.map((item) => (
-                    <article className="cleaner-history-card" key={item.id_trabajo}>
-                      <div className="cleaner-history-card-header">
-                        <div className="cleaner-history-room-badge">
-                          <span className="material-symbol" aria-hidden="true">bed</span>
-                          <strong>Hab. {item.id_habitacion}</strong>
-                        </div>
-                        <span className="cleaner-history-status-pill">
-                          <span className="cleaner-status-dot" aria-hidden="true" />
-                          <span>Completada</span>
-                        </span>
-                      </div>
-
-                      <div className="cleaner-history-card-body">
-                        <div className="cleaner-history-plan-tag">
-                          <span className="material-symbol" aria-hidden="true">cleaning_services</span>
-                          <span>{formatPlanName(item.tipo_limpieza)}</span>
-                        </div>
-                        <div className="cleaner-history-ticket">
-                          <span className="material-symbol" aria-hidden="true">tag</span>
-                          <span>Folio #{item.id_trabajo.toString().padStart(4, "0")}</span>
-                        </div>
-                      </div>
-
-                      <div className="cleaner-history-card-footer">
-                        <div className="cleaner-history-timestamp" title={item.creado_en}>
-                          <span className="material-symbol" aria-hidden="true">schedule</span>
-                          <time dateTime={item.creado_en}>{formatFriendlyDateTime(item.creado_en)}</time>
-                        </div>
-                        <div className="cleaner-history-amount-pill">
-                          <strong>+${RATE_PER_ROOM.toLocaleString("es-CO")}</strong>
-                          <small>COP</small>
-                        </div>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              ) : payrollView === "shifts" ? (
-                /* VIEW B: Agrupado por Jornadas con Accordion interactivo */
-                <div className="cleaner-shifts-grouped-list">
-                  {Object.entries(filteredHistoryByDate).map(([dateStr, items]) => {
-                    const isExpanded = expandedDays.has(dateStr);
-                    const dayEarnings = items.length * RATE_PER_ROOM;
-                    return (
-                      <div className={`cleaner-shift-group-card ${isExpanded ? "is-expanded" : ""}`} key={dateStr}>
-                        <div
-                          className="cleaner-shift-group-head"
-                          role="button"
-                          tabIndex={0}
-                          aria-expanded={isExpanded}
-                          onClick={() => toggleDayExpansion(dateStr)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              toggleDayExpansion(dateStr);
-                            }
-                          }}
-                        >
-                          <div className="cleaner-shift-group-left">
-                            <div className="cleaner-shift-group-icon">
-                              <span className="material-symbol" aria-hidden="true">event_available</span>
-                            </div>
-                            <div>
-                              <h3 className="cleaner-shift-group-date">{formatShiftDateHeader(dateStr)}</h3>
-                              <div className="cleaner-shift-group-meta">
-                                <span>{items.length} {items.length === 1 ? "habitación atendida" : "habitaciones atendidas"}</span>
-                                <span className="cleaner-shift-bullet" aria-hidden="true">•</span>
-                                <span>Est. {(items.length * 0.45).toFixed(1)}h de labor</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="cleaner-shift-group-right">
-                            <div className="cleaner-shift-group-amount">
-                              <strong>+${dayEarnings.toLocaleString("es-CO")}</strong>
-                              <small>COP</small>
-                            </div>
-                            <button
-                              type="button"
-                              className="cleaner-shift-expand-btn"
-                              aria-label={isExpanded ? "Ocultar detalle de cuartos" : "Ver detalle de cuartos"}
-                              title={isExpanded ? "Ocultar detalle" : "Ver detalle"}
-                            >
-                              <span className="material-symbol" aria-hidden="true">
-                                {isExpanded ? "expand_less" : "expand_more"}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Detalle desplegable de las habitaciones de esa fecha */}
-                        {isExpanded && (
-                          <div className="cleaner-shift-group-body">
-                            <div className="cleaner-shift-subitems-header">
-                              <span>Habitaciones atendidas en esta jornada:</span>
-                            </div>
-                            <div className="cleaner-shift-subitems-grid">
-                              {items.map((subItem) => (
-                                <div className="cleaner-shift-subitem-card" key={subItem.id_trabajo}>
-                                  <div className="cleaner-shift-subitem-top">
-                                    <div className="cleaner-shift-subitem-room">
-                                      <span className="material-symbol" aria-hidden="true">door_front</span>
-                                      <strong>Hab. {subItem.id_habitacion}</strong>
-                                    </div>
-                                    <span className="cleaner-shift-subitem-payout">
-                                      +${RATE_PER_ROOM.toLocaleString("es-CO")} COP
-                                    </span>
-                                  </div>
-                                  <div className="cleaner-shift-subitem-bottom">
-                                    <span className="cleaner-shift-subitem-plan">
-                                      {formatPlanName(subItem.tipo_limpieza)}
-                                    </span>
-                                    <span className="cleaner-shift-subitem-time">
-                                      <span className="material-symbol" aria-hidden="true">schedule</span>
-                                      {formatTimeOnly(subItem.creado_en)}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
               ) : (
-                /* VIEW C: Tabla Resumida para Desktop & Tablet */
+                /* Tabla Resumida para Desktop & Tablet */
                 <div className="cleaner-history-table-wrapper">
                   <table className="cleaner-history-table">
                     <thead>
@@ -5231,19 +5035,6 @@ export function CleanerPortal() {
                   </table>
                 </div>
               )}
-
-              {/* 5. Policy & Information Card */}
-              <div className="cleaner-history-policies-card">
-                <div className="cleaner-policy-icon-wrap">
-                  <span className="material-symbol" aria-hidden="true">verified_user</span>
-                </div>
-                <div className="cleaner-policy-content">
-                  <h4>Políticas de Liquidación y Trazabilidad</h4>
-                  <p>
-                    La tarifa estándar por habitación completada es de <strong>$18.000 COP</strong>. Los cortes para dispersión de pagos se realizan los días <strong>15 y 30</strong> de cada mes calendario. Cada servicio completado genera un folio de registro con sello de tiempo para tu respaldo.
-                  </p>
-                </div>
-              </div>
             </div>
           )}
 
@@ -5431,6 +5222,14 @@ function localDateValue(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function toLocalDateStr(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : localDateValue(parsed);
 }
 
 function csvCell(value: string | number) {

@@ -39,6 +39,21 @@ export interface Database {
         },
         "id_habitacion" | "estado"
       >;
+      zonas_comunes: Table<
+        {
+          id_zona_comun: string;
+          estado: string;
+          piso: string | null;
+          plan_limpieza: string | null;
+          fecha_limpieza_programada: string | null;
+          detalles_limpieza: string | null;
+          id_personal_asignado: string | null;
+          tipo_limpieza_asignada: string | null;
+          tiempo_limpieza: number | null;
+          actualizado_en: string;
+        },
+        "id_zona_comun" | "estado"
+      >;
       asignaciones_habitacion: Table<
         {
           id_asignacion: number;
