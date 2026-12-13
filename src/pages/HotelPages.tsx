@@ -586,6 +586,16 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!staffId.trim()) {
+      setError("Debes asignar un miembro del personal antes de guardar.");
+      return;
+    }
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    if (!scheduledCleaningDate || scheduledCleaningDate < todayStr) {
+      setError("La fecha asignada de limpieza no puede estar vacía ni haber pasado. Asigna una fecha de hoy o futura.");
+      return;
+    }
     const isReassignedOrRescheduledFromFinished =
       roomStatus === "finished" &&
       status === "finished" &&
