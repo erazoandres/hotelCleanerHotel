@@ -11548,17 +11548,17 @@ html[data-theme="dark"] .cleaner-table-status-badge {
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
-    padding: 10px 12px !important;
+    padding: 16px !important;
     overflow: hidden !important;
-    border-radius: 12px !important;
-    gap: 8px !important;
+    border-radius: 16px !important;
+    gap: 14px !important;
   }
 
   .cleaner-active-hero-header {
     flex-wrap: wrap !important;
-    gap: 4px !important;
+    gap: 8px !important;
     align-items: center !important;
-    padding-bottom: 6px !important;
+    padding-bottom: 0 !important;
   }
 
   .cleaner-active-room-title {
@@ -11569,13 +11569,18 @@ html[data-theme="dark"] .cleaner-table-status-badge {
   }
 
   .cleaner-active-room-title h2 {
-    font-size: 16px !important;
+    font-size: 20px !important;
   }
 
   .cleaner-service-pill {
     white-space: nowrap !important;
-    font-size: 9.5px !important;
-    padding: 2px 6px !important;
+    font-size: 10.5px !important;
+    padding: 4px 10px !important;
+  }
+
+  .cleaner-active-timer {
+    width: 100% !important;
+    box-sizing: border-box !important;
   }
 
   .cleaner-active-hero-card .cleaner-action-btn,
@@ -12065,25 +12070,36 @@ html[data-theme="dark"] .cleaner-table-status-badge {
     gap: 16px;
   }
 
-  /* Widescreen Active Hero Card */
+  /* Widescreen Active Hero Card (Figma Design Match) */
   .cleaner-active-hero-card {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 24px;
-    padding: 18px 24px;
+    gap: 20px;
+    padding: 20px 24px;
+    border-left-width: 1.5px;
+  }
+
+  .cleaner-active-hero-card::before {
+    content: "";
+    width: 4px;
+    align-self: stretch;
+    border-radius: 4px;
+    background: #f59e0b;
+    flex-shrink: 0;
   }
 
   .cleaner-active-hero-actions {
     flex-direction: row;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
   }
 
   .cleaner-active-hero-card .cleaner-action-btn {
     min-width: 240px;
     height: 46px;
-    font-size: 14px;
+    font-size: 13.5px;
+    border-radius: 12px;
   }
 }
 
