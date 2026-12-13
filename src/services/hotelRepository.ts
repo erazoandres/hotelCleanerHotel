@@ -1,7 +1,6 @@
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getSupabaseClient } from "../lib/supabase";
 import type {
-  AttendanceRecord,
   CleanerHistoryItem,
   CleanerProfile,
   CleanerRoom,
@@ -440,7 +439,6 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
     { data: assignments, error: assignmentsError },
     { data: events, error: eventsError },
     { data: cleaningWork, error: cleaningWorkError },
-    { data: attendance, error: attendanceError },
     { data: novelties, error: noveltiesError },
   ] = await Promise.all([
     supabase.from("habitaciones").select("*"),
@@ -462,7 +460,6 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
       .from("trabajos_limpieza")
       .select("*")
       .order("creado_en", { ascending: false }),
-    supabase.from("asistencias").select("*"),
     supabase
       .from("novedades")
       .select("*")
@@ -488,7 +485,6 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
   const assignmentRows = availableRows("Asignaciones", assignments, assignmentsError);
   const eventRows = availableRows("Historial", events, eventsError);
   const cleaningRows = availableRows("Trabajos de limpieza", cleaningWork, cleaningWorkError);
-  const attendanceRows = availableRows("Asistencias", attendance, attendanceError);
   const noveltyRows = availableRows("Novedades", novelties, noveltiesError);
 
   const staffById = new Map(
@@ -516,13 +512,6 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
       room: work.id_habitacion,
       cleaningType: work.tipo_limpieza,
       time: work.creado_en,
-    })),
-    attendance: attendanceRows.map((record) => ({
-      id: record.id_asistencia,
-      staffId: record.id_personal,
-      staffName: record.nombre_personal,
-      checkIn: record.entrada,
-      checkOut: record.salida,
     })),
     novelties: noveltyRows.map((novelty) => ({
       id: novelty.id_novedad,
@@ -1602,7 +1591,6 @@ export async function deleteStaff(id: string): Promise<void> {
       .update({ id_personal_asignado: null, tipo_limpieza_asignada: null })
       .eq("id_personal_asignado", cleanId);
     await supabase.from("asignaciones_habitacion").delete().eq("id_personal", cleanId);
-    await supabase.from("asistencias").delete().eq("id_personal", cleanId);
     await supabase.from("novedades").delete().eq("id_personal", cleanId);
     await supabase.from("trabajos_limpieza").delete().eq("id_personal", cleanId);
     await supabase.from("eventos").update({ id_personal: null }).eq("id_personal", cleanId);
@@ -1628,18 +1616,6 @@ export async function deleteStaff(id: string): Promise<void> {
     const { error: deactErr } = await supabase.from("personal").update({ activo: false }).eq("id_personal", cleanId);
     if (deactErr) throw new Error(`No se pudo eliminar el personal: ${error.message}`);
   }
-}
-
-export async function saveAttendance(record: AttendanceRecord): Promise<void> {
-  const supabase = getSupabaseClient();
-  const { error } = await supabase.from("asistencias").upsert({
-    id_asistencia: record.id,
-    id_personal: record.staffId,
-    nombre_personal: record.staffName || "No Registrado",
-    entrada: record.checkIn,
-    salida: record.checkOut,
-  });
-  if (error) throw new Error(`No se pudo guardar la asistencia: ${error.message}`);
 }
 
 export async function addNovelty(record: NoveltyRecord): Promise<void> {

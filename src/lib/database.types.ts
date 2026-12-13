@@ -65,16 +65,6 @@ export interface Database {
         },
         "id_habitacion" | "id_personal"
       >;
-      asistencias: Table<
-        {
-          id_asistencia: string;
-          id_personal: string;
-          nombre_personal: string;
-          entrada: string;
-          salida: string | null;
-        },
-        "id_asistencia" | "id_personal" | "nombre_personal" | "entrada"
-      >;
       eventos: Table<
         {
           id_evento: number;

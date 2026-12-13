@@ -23,7 +23,6 @@ const emptyState: RemoteHotelState = {
   assignedCleanings: {},
   roomAssignments: [],
   cleaningWork: [],
-  attendance: [],
   novelties: [],
   staff: [],
   events: [],

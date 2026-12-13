@@ -139,20 +139,13 @@ export function DashboardPage() {
   const donutCircumference = 2 * Math.PI * donutRadius;
   const occStroke = (occupancyRate / 100) * donutCircumference;
 
-  // 3. Personal activo en turno
-  const activeAttendanceMap = useMemo(() => {
-    const map = new Map<string, (typeof state.attendance)[0]>();
-    for (const a of state.attendance) {
-      if (!a.checkOut && !map.has(a.staffId)) {
-        map.set(a.staffId, a);
-      }
-    }
-    return map;
-  }, [state.attendance]);
-
+  // 3. Personal con asignaciones activas
   const activeStaff = useMemo(
-    () => state.staff.filter((s) => activeAttendanceMap.has(s.id)),
-    [activeAttendanceMap, state.staff],
+    () =>
+      state.staff.filter((s) =>
+        Object.values(state.assignedCleanings).some((a) => a.staffId === s.id),
+      ),
+    [state.assignedCleanings, state.staff],
   );
 
   // 4. Urgencias de aseo
@@ -334,7 +327,7 @@ export function DashboardPage() {
           <div className="staff-chips-stack">
             {activeStaff.length === 0 ? (
               <p style={{ margin: 0, fontSize: 11.5, color: "var(--text-muted)", padding: "10px 0", textAlign: "center" }}>
-                Sin asistencias abiertas hoy.
+                Sin personal asignado hoy.
               </p>
             ) : (
               activeStaff.slice(0, 3).map((person) => {
@@ -3015,32 +3008,9 @@ export function StaffPage() {
     return { start: start.getTime(), end: end.getTime() };
   }, [reportEnd, reportStart]);
   const selectedStaff = state.staff.find((person) => person.id === selectedStaffId) ?? null;
-  const selectedAttendance = selectedStaff
-    ? state.attendance.find((record) => record.staffId === selectedStaff.id && !record.checkOut)
-    : null;
   const reportRows = useMemo(() => {
     if (!selectedStaffId || !reportPeriod) return [];
     const rows: StaffReportRow[] = [];
-
-    for (const attendance of state.attendance) {
-      if (attendance.staffId !== selectedStaffId) continue;
-      const start = Math.max(new Date(attendance.checkIn).getTime(), reportPeriod.start);
-      const end = Math.min(
-        attendance.checkOut ? new Date(attendance.checkOut).getTime() : reportNow,
-        reportPeriod.end,
-      );
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-      const isOngoing = !attendance.checkOut;
-      rows.push({
-        timestamp: new Date(start).toISOString(),
-        category: "Jornada",
-        status: isOngoing ? "in_progress" : "completed",
-        statusLabel: isOngoing ? "En curso" : "Completada",
-        room: "—",
-        detail: `Entrada ${formatDate(attendance.checkIn)} · salida ${attendance.checkOut ? formatDate(attendance.checkOut) : "en curso"}`,
-        hours: (end - start) / 3_600_000,
-      });
-    }
 
     for (const work of state.cleaningWork) {
       if (work.staffId !== selectedStaffId) continue;
@@ -3089,7 +3059,6 @@ export function StaffPage() {
     selectedStaffId,
     reportPeriod,
     reportNow,
-    state.attendance,
     state.cleaningWork,
     state.roomAssignments,
     state.cleaningTimes,
@@ -3097,7 +3066,6 @@ export function StaffPage() {
 
   const finishedCount = useMemo(() => reportRows.filter((r) => r.category === "Habitación terminada").length, [reportRows]);
   const inProgressCount = useMemo(() => reportRows.filter((r) => r.status === "in_progress").length, [reportRows]);
-  const shiftsCount = useMemo(() => reportRows.filter((r) => r.category === "Jornada").length, [reportRows]);
   const assignmentsCount = useMemo(() => reportRows.filter((r) => r.category === "Asignación").length, [reportRows]);
 
   const filteredReportRows = useMemo(() => {
@@ -3389,11 +3357,6 @@ export function StaffPage() {
                     className="hero-avatar-img"
                     alt={`Avatar 3D de ${selectedStaff.name}`}
                   />
-                  <span
-                    className={`hero-shift-beacon ${selectedAttendance ? "is-on-shift" : "is-off-shift"}`}
-                    title={selectedAttendance ? "En turno activo ahora" : "Fuera de turno"}
-                    aria-hidden="true"
-                  />
                 </div>
 
                 <div className="hero-info-texts">
@@ -3401,10 +3364,6 @@ export function StaffPage() {
                     <h2 className="hero-staff-name">{selectedStaff.name}</h2>
                     <span className="role-badge">
                       {selectedStaff.name.toLowerCase().includes("supervis") ? "Supervisora" : selectedStaff.name.toLowerCase().includes("admin") ? "Administrador" : "Equipo"}
-                    </span>
-                    <span className={`shift-badge-active ${selectedAttendance ? "is-on" : "is-off"}`}>
-                      <span className={`pulse-dot ${selectedAttendance ? "active" : ""}`} aria-hidden="true" />
-                      <span>{selectedAttendance ? `En Turno (Desde ${formatDate(selectedAttendance.checkIn)})` : "Fuera de Turno"}</span>
                     </span>
                   </div>
 
@@ -3547,28 +3506,6 @@ export function StaffPage() {
                     : "0 habitaciones registradas en este rango de fechas"}
                 </div>
               </article>
-
-              <article className="bento-metric-card">
-                <div className="bento-top-row">
-                  <div className="bento-title-group">
-                    <div className="bento-icon-box icon-amber">
-                      <span className="material-symbol" aria-hidden="true">event_available</span>
-                    </div>
-                    <span>Jornadas & Turnos</span>
-                  </div>
-                  <span className={`bento-pill-tag ${selectedAttendance ? "tag-emerald" : "tag-indigo"}`}>
-                    {selectedAttendance ? "En turno activo" : "Al día"}
-                  </span>
-                </div>
-                <div className="bento-main-value">
-                  {selectedAttendance ? "Activo" : `${shiftsCount} Jornadas`}
-                </div>
-                <div className="bento-sub-text">
-                  {selectedAttendance
-                    ? `Turno iniciado a las ${formatDate(selectedAttendance.checkIn)}`
-                    : `${shiftsCount} jornadas completadas en el periodo seleccionado`}
-                </div>
-              </article>
             </div>
 
             {/* 4. Historial Operativo y Registro de Actividad */}
@@ -3576,7 +3513,7 @@ export function StaffPage() {
               <div className="activity-card-header">
                 <div className="activity-header-title">
                   <h3>Historial Operativo y Registro de Actividad</h3>
-                  <p>Consolidado detallado de turnos de asistencia, habitaciones atendidas y horas calculadas.</p>
+                  <p>Consolidado detallado de habitaciones atendidas y horas calculadas.</p>
                 </div>
 
                 <div className="activity-header-toolbar">
@@ -3643,17 +3580,6 @@ export function StaffPage() {
                   <span className="filter-dot dot-amber" aria-hidden="true">●</span>
                   <span>En curso</span>
                   <span className="filter-chip-badge">{inProgressCount}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={reportFilter === "shifts"}
-                  className={`filter-chip-btn ${reportFilter === "shifts" ? "is-active" : ""}`}
-                  onClick={() => setReportFilter("shifts")}
-                >
-                  <span className="filter-dot dot-blue" aria-hidden="true">●</span>
-                  <span>Jornadas</span>
-                  <span className="filter-chip-badge">{shiftsCount}</span>
                 </button>
                 <button
                   type="button"

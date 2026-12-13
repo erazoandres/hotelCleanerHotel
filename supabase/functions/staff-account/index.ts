@@ -395,7 +395,6 @@ Deno.serve(async (request) => {
 
       // Limpiar relaciones que puedan violar foreign keys
       await admin.from("asignaciones_habitacion").delete().eq("id_personal", staffId);
-      await admin.from("asistencias").delete().eq("id_personal", staffId);
       await admin.from("novedades").delete().eq("id_personal", staffId);
       await admin.from("trabajos_limpieza").delete().eq("id_personal", staffId);
       await admin.from("eventos").update({ id_personal: null }).eq("id_personal", staffId);

@@ -61,14 +61,6 @@ export interface CleaningWork {
   time: string;
 }
 
-export interface AttendanceRecord {
-  id: string;
-  staffId: string;
-  staffName: string;
-  checkIn: string;
-  checkOut: string | null;
-}
-
 export interface NoveltyRecord {
   id: string;
   staffId: string;
@@ -102,7 +94,6 @@ export interface RemoteHotelState {
   assignedCleanings: Record<string, CleanerAssignment>;
   roomAssignments: RoomAssignment[];
   cleaningWork: CleaningWork[];
-  attendance: AttendanceRecord[];
   novelties: NoveltyRecord[];
   staff: StaffMember[];
   events: HotelEvent[];
