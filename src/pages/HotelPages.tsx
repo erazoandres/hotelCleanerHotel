@@ -4672,52 +4672,68 @@ export function CleanerPortal() {
               {/* Active Room Hero Card */}
               {activeRooms.length > 0 && (
                 <div className="cleaner-active-hero-card">
-                  <div className="cleaner-active-hero-header">
-                    <span className="cleaner-active-badge">
-                      <span className="cleaner-pulse-beacon" />
-                      EN LIMPIEZA AHORA
-                    </span>
-                    <span className="cleaner-active-timer">
-                      <small>Tiempo</small>
-                      <strong>{formatTimer(now - (roomStartTimes[activeRooms[0].id_habitacion] || now))}</strong>
-                    </span>
-                  </div>
+                  <div className="cleaner-active-hero-main">
+                    <div className="cleaner-active-hero-header">
+                      <span className="cleaner-active-badge">
+                        <span className="cleaner-pulse-beacon" />
+                        EN LIMPIEZA AHORA
+                      </span>
+                      <span className="cleaner-service-pill">
+                        {formatPlanName(activeRooms[0].plan_limpieza)}
+                      </span>
+                    </div>
 
-                  <div className="cleaner-active-hero-body">
-                    <div className="cleaner-active-room-title">
-                      <h2>Hab. {activeRooms[0].id_habitacion}</h2>
-                      <span className="cleaner-service-pill">Servicio de Limpieza</span>
-                    </div>
-                    <div className="cleaner-active-meta">
-                      <span className="material-symbol">person</span>
-                      <span>Huésped: <strong>{activeRooms[0].nombre_huesped || "Sin huésped registrado"}</strong></span>
-                    </div>
-                    {activeRooms[0].detalles_limpieza && (
-                      <div className="cleaner-active-note">
-                        <span className="material-symbol">info</span>
-                        <span>{activeRooms[0].detalles_limpieza}</span>
+                    <div className="cleaner-active-hero-body">
+                      <div className="cleaner-active-room-title">
+                        <h2>Hab. {activeRooms[0].id_habitacion}</h2>
                       </div>
-                    )}
+                      <div className="cleaner-active-meta">
+                        <span className="material-symbol" aria-hidden="true">person</span>
+                        <span>Huésped: <strong>{activeRooms[0].nombre_huesped || "Sin huésped registrado"}</strong></span>
+                      </div>
+                      {activeRooms[0].detalles_limpieza && (
+                        <div className="cleaner-active-note">
+                          <span className="material-symbol" aria-hidden="true">info</span>
+                          <span>{activeRooms[0].detalles_limpieza}</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    className="button button-primary cleaner-action-btn cleaner-finish-btn"
-                    disabled={busyRoom === activeRooms[0].id_habitacion}
-                    onClick={() => void handleFinish(activeRooms[0].id_habitacion)}
-                  >
-                    <span className="material-symbol" aria-hidden="true">check_circle</span>
-                    <span>{busyRoom === activeRooms[0].id_habitacion ? "Finalizando…" : "Finalizar Servicio de Limpieza"}</span>
-                  </button>
+                  <div className="cleaner-active-hero-actions">
+                    <div className="cleaner-active-timer">
+                      <span className="material-symbol" aria-hidden="true">timer</span>
+                      <div>
+                        <small>Tiempo activo</small>
+                        <strong>{formatTimer(now - (roomStartTimes[activeRooms[0].id_habitacion] || now))}</strong>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="button button-primary cleaner-action-btn cleaner-finish-btn"
+                      disabled={busyRoom === activeRooms[0].id_habitacion}
+                      onClick={() => void handleFinish(activeRooms[0].id_habitacion)}
+                    >
+                      <span className="material-symbol" aria-hidden="true">check_circle</span>
+                      <span>{busyRoom === activeRooms[0].id_habitacion ? "Finalizando…" : "Finalizar Servicio de Limpieza"}</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* Room Grid / List */}
+              {/* Room Grid / List (excluye la habitación activa ya mostrada en el hero card) */}
               {filteredRooms.length === 0 ? (
                 <p className="empty-state">No hay habitaciones pendientes o en limpieza en este momento.</p>
-              ) : (
+              ) : (() => {
+                const heroRoomId = activeRooms[0]?.id_habitacion;
+                const gridRooms = heroRoomId
+                  ? filteredRooms.filter((room) => room.id_habitacion !== heroRoomId)
+                  : filteredRooms;
+                if (gridRooms.length === 0) return null;
+                return (
                 <section className="room-grid cleaner-room-grid">
-                  {filteredRooms.map((room) => {
+                  {gridRooms.map((room) => {
                     const isCleaning = room.estado === "limpieza" || statusFromDb(room.estado) === "cleaning" || startedRooms.has(room.id_habitacion);
                     const isOverdue = !isCleaning && isRoomOverdue(room);
                     const displayStatus: RoomStatus = isCleaning ? "cleaning" : "pending";
@@ -4825,7 +4841,8 @@ export function CleanerPortal() {
                     );
                   })}
                 </section>
-              )}
+                );
+              })()}
             </div>
           )}
 
