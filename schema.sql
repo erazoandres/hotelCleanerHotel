@@ -75,7 +75,6 @@ CREATE TABLE IF NOT EXISTS public.habitaciones (
   fecha_limpieza_programada DATE,
   detalles_limpieza TEXT,
   id_personal_asignado TEXT REFERENCES public.personal(id_personal) ON DELETE SET NULL,
-  tipo_limpieza_asignada TEXT,
   piso TEXT,
   tipo_espacio TEXT DEFAULT 'habitacion',
   tipo_habitacion TEXT DEFAULT 'normal',
@@ -127,7 +126,6 @@ CREATE TABLE IF NOT EXISTS public.zonas_comunes (
   fecha_limpieza_programada DATE,
   detalles_limpieza TEXT,
   id_personal_asignado TEXT REFERENCES public.personal(id_personal) ON DELETE SET NULL,
-  tipo_limpieza_asignada TEXT,
   tiempo_limpieza INTEGER DEFAULT 30,
   actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -148,22 +146,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS asignaciones_una_activa_por_habitacion
   WHERE liberado_en IS NULL;
 CREATE INDEX IF NOT EXISTS asignaciones_historial_personal
   ON public.asignaciones_habitacion (id_personal, asignado_en DESC);
-
--- Entradas y salidas del personal.
-CREATE TABLE IF NOT EXISTS public.asistencias (
-  id_asistencia TEXT PRIMARY KEY,
-  id_personal TEXT NOT NULL REFERENCES public.personal(id_personal),
-  nombre_personal TEXT NOT NULL,
-  entrada TIMESTAMPTZ NOT NULL,
-  salida TIMESTAMPTZ,
-  CHECK (salida IS NULL OR salida > entrada)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS asistencias_una_abierta_por_personal
-  ON public.asistencias (id_personal)
-  WHERE salida IS NULL;
-CREATE INDEX IF NOT EXISTS asistencias_historial_personal
-  ON public.asistencias (id_personal, entrada DESC);
 
 -- Historial de cambios y movimientos (Cámara de seguridad independiente).
 CREATE TABLE IF NOT EXISTS public.eventos (
@@ -281,7 +263,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public, auth, pg_temp
 AS $$
   SELECT h.id_habitacion, h.estado, h.nombre_huesped, h.plan_limpieza,
-         h.detalles_limpieza, h.tipo_limpieza_asignada,
+         h.detalles_limpieza, NULL::TEXT AS tipo_limpieza_asignada,
          h.fecha_limpieza_programada
   FROM public.personal p
   JOIN public.habitaciones h ON h.id_personal_asignado = p.id_personal
@@ -292,7 +274,7 @@ AS $$
   UNION ALL
 
   SELECT z.id_zona_comun AS id_habitacion, z.estado, NULL::TEXT AS nombre_huesped,
-         z.plan_limpieza, z.detalles_limpieza, z.tipo_limpieza_asignada,
+         z.plan_limpieza, z.detalles_limpieza, NULL::TEXT AS tipo_limpieza_asignada,
          z.fecha_limpieza_programada
   FROM public.personal p
   JOIN public.zonas_comunes z ON z.id_personal_asignado = p.id_personal
@@ -351,13 +333,13 @@ BEGIN
     RAISE EXCEPTION 'No hay una cuenta de aseo activa asociada a esta sesion.';
   END IF;
 
-  SELECT h.id_habitacion AS id_espacio, h.estado, h.tipo_limpieza_asignada, h.id_personal_asignado
+  SELECT h.id_habitacion AS id_espacio, h.estado, h.plan_limpieza AS tipo_limpieza_asignada, h.id_personal_asignado
   INTO espacio
   FROM public.habitaciones h
   WHERE h.id_habitacion = p_id_habitacion;
 
   IF espacio.id_espacio IS NULL THEN
-    SELECT z.id_zona_comun AS id_espacio, z.estado, z.tipo_limpieza_asignada, z.id_personal_asignado
+    SELECT z.id_zona_comun AS id_espacio, z.estado, z.plan_limpieza AS tipo_limpieza_asignada, z.id_personal_asignado
     INTO espacio
     FROM public.zonas_comunes z
     WHERE z.id_zona_comun = p_id_habitacion;
@@ -386,14 +368,14 @@ BEGIN
         actualizado_en = NOW()
     WHERE z.id_zona_comun = p_id_habitacion
       AND z.id_personal_asignado = trabajador.id_personal
-    RETURNING z.tipo_limpieza_asignada INTO tipo;
+    RETURNING z.plan_limpieza INTO tipo;
   ELSE
     UPDATE public.habitaciones h
     SET estado = 'limpieza',
         actualizado_en = NOW()
     WHERE h.id_habitacion = p_id_habitacion
       AND h.id_personal_asignado = trabajador.id_personal
-    RETURNING h.tipo_limpieza_asignada INTO tipo;
+    RETURNING h.plan_limpieza INTO tipo;
   END IF;
 
   INSERT INTO public.eventos (
@@ -438,7 +420,7 @@ BEGIN
   WHERE h.id_habitacion = p_id_habitacion
     AND h.id_personal_asignado = trabajador.id_personal
     AND h.estado <> 'finalizado'
-  RETURNING h.tipo_limpieza_asignada INTO tipo;
+  RETURNING h.plan_limpieza INTO tipo;
 
   IF NOT FOUND THEN
     UPDATE public.zonas_comunes z
@@ -447,7 +429,7 @@ BEGIN
     WHERE z.id_zona_comun = p_id_habitacion
       AND z.id_personal_asignado = trabajador.id_personal
       AND z.estado <> 'finalizado'
-    RETURNING z.tipo_limpieza_asignada INTO tipo;
+    RETURNING z.plan_limpieza INTO tipo;
   END IF;
 
   IF NOT FOUND THEN
@@ -479,8 +461,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
-    IF NEW.id_personal_asignado IS NOT DISTINCT FROM OLD.id_personal_asignado
-       AND NEW.tipo_limpieza_asignada IS NOT DISTINCT FROM OLD.tipo_limpieza_asignada THEN
+    IF NEW.id_personal_asignado IS NOT DISTINCT FROM OLD.id_personal_asignado THEN
       RETURN NEW;
     END IF;
 
@@ -496,7 +477,7 @@ BEGIN
     )
     VALUES (
       NEW.id_habitacion, NEW.id_personal_asignado,
-      NEW.tipo_limpieza_asignada
+      NEW.plan_limpieza
     );
   END IF;
 
@@ -507,7 +488,7 @@ $$;
 DROP TRIGGER IF EXISTS habitaciones_registrar_cambio_asignacion
   ON public.habitaciones;
 CREATE TRIGGER habitaciones_registrar_cambio_asignacion
-AFTER INSERT OR UPDATE OF id_personal_asignado, tipo_limpieza_asignada
+AFTER INSERT OR UPDATE OF id_personal_asignado
 ON public.habitaciones
 FOR EACH ROW
 EXECUTE FUNCTION public.registrar_cambio_asignacion_habitacion();
@@ -519,8 +500,7 @@ SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
-    IF NEW.id_personal_asignado IS NOT DISTINCT FROM OLD.id_personal_asignado
-       AND NEW.tipo_limpieza_asignada IS NOT DISTINCT FROM OLD.tipo_limpieza_asignada THEN
+    IF NEW.id_personal_asignado IS NOT DISTINCT FROM OLD.id_personal_asignado THEN
       RETURN NEW;
     END IF;
 
@@ -536,7 +516,7 @@ BEGIN
     )
     VALUES (
       NEW.id_zona_comun, NEW.id_personal_asignado,
-      NEW.tipo_limpieza_asignada
+      NEW.plan_limpieza
     );
   END IF;
 
@@ -547,7 +527,7 @@ $$;
 DROP TRIGGER IF EXISTS zonas_comunes_registrar_cambio_asignacion
   ON public.zonas_comunes;
 CREATE TRIGGER zonas_comunes_registrar_cambio_asignacion
-AFTER INSERT OR UPDATE OF id_personal_asignado, tipo_limpieza_asignada
+AFTER INSERT OR UPDATE OF id_personal_asignado
 ON public.zonas_comunes
 FOR EACH ROW
 EXECUTE FUNCTION public.registrar_cambio_asignacion_zona_comun();
@@ -557,7 +537,6 @@ ALTER TABLE public.personal ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.habitaciones ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.zonas_comunes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.asignaciones_habitacion ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.asistencias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.eventos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.trabajos_limpieza ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.novedades ENABLE ROW LEVEL SECURITY;
@@ -569,7 +548,7 @@ DECLARE
 BEGIN
   FOREACH tabla IN ARRAY ARRAY[
     'personal', 'habitaciones', 'zonas_comunes', 'asignaciones_habitacion',
-    'asistencias', 'eventos', 'trabajos_limpieza', 'novedades'
+    'eventos', 'trabajos_limpieza', 'novedades'
   ]
   LOOP
     FOR politica IN
@@ -592,11 +571,11 @@ END;
 $$;
 
 REVOKE ALL ON public.personal, public.habitaciones, public.zonas_comunes,
-  public.asignaciones_habitacion, public.asistencias, public.eventos,
+  public.asignaciones_habitacion, public.eventos,
   public.trabajos_limpieza, public.novedades
   FROM PUBLIC, anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.personal, public.habitaciones,
-  public.zonas_comunes, public.asignaciones_habitacion, public.asistencias,
+  public.zonas_comunes, public.asignaciones_habitacion,
   public.eventos, public.trabajos_limpieza, public.novedades TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.personal TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE
@@ -644,8 +623,7 @@ BEGIN
     EXCEPTION WHEN duplicate_object THEN NULL;
     END;
     BEGIN
-      ALTER PUBLICATION supabase_realtime ADD TABLE public.asistencias;
-    EXCEPTION WHEN duplicate_object THEN NULL;
+          EXCEPTION WHEN duplicate_object THEN NULL;
     END;
     BEGIN
       ALTER PUBLICATION supabase_realtime ADD TABLE public.eventos;

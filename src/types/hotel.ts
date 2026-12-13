@@ -25,7 +25,6 @@ export interface CleanerRoom {
   nombre_huesped: string | null;
   plan_limpieza: string | null;
   detalles_limpieza: string | null;
-  tipo_limpieza_asignada: string | null;
   fecha_limpieza_programada: string | null;
   actualizado_en?: string | null;
   asignado_en?: string | null;

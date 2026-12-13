@@ -116,14 +116,14 @@ async function executeTool(
     if (!roomNumber) throw new Error("Indica un número de habitación válido.");
     let { data, error } = await supabase
       .from("habitaciones")
-      .select("id_habitacion, estado, nombre_huesped, plan_limpieza, detalles_limpieza, id_personal_asignado, tipo_limpieza_asignada")
+      .select("id_habitacion, estado, nombre_huesped, plan_limpieza, detalles_limpieza, id_personal_asignado")
       .eq("id_habitacion", roomNumber)
       .maybeSingle();
     if (error) throw error;
     if (!data) {
       const { data: zoneData, error: zoneError } = await supabase
         .from("zonas_comunes")
-        .select("id_zona_comun, estado, plan_limpieza, detalles_limpieza, id_personal_asignado, tipo_limpieza_asignada")
+        .select("id_zona_comun, estado, plan_limpieza, detalles_limpieza, id_personal_asignado")
         .eq("id_zona_comun", roomNumber)
         .maybeSingle();
       if (!zoneError && zoneData) {
@@ -134,7 +134,7 @@ async function executeTool(
           plan_limpieza: zoneData.plan_limpieza,
           detalles_limpieza: zoneData.detalles_limpieza,
           id_personal_asignado: zoneData.id_personal_asignado,
-          tipo_limpieza_asignada: zoneData.tipo_limpieza_asignada,
+          tipo_limpieza_asignada: null,
         };
       }
     }

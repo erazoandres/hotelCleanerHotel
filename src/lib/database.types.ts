@@ -29,7 +29,6 @@ export interface Database {
           detalles_limpieza: string | null;
           fecha_limpieza_programada: string | null;
           id_personal_asignado: string | null;
-          tipo_limpieza_asignada: string | null;
           piso?: string | null;
           tipo_espacio?: string | null;
           tipo_habitacion?: string | null;
@@ -48,7 +47,6 @@ export interface Database {
           fecha_limpieza_programada: string | null;
           detalles_limpieza: string | null;
           id_personal_asignado: string | null;
-          tipo_limpieza_asignada: string | null;
           tiempo_limpieza: number | null;
           actualizado_en: string;
         },
@@ -119,7 +117,6 @@ export interface Database {
           nombre_huesped: string | null;
           plan_limpieza: string | null;
           detalles_limpieza: string | null;
-          tipo_limpieza_asignada: string | null;
           fecha_limpieza_programada: string | null;
         }[];
       };

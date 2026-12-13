@@ -570,7 +570,7 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
       state.assignedCleanings[room.id_habitacion] = {
         staffId: room.id_personal_asignado,
         staffName: assignedStaff?.nombre ?? "",
-        cleaningType: room.tipo_limpieza_asignada ?? "",
+        cleaningType: "",
       };
     }
 
@@ -615,7 +615,7 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
       state.assignedCleanings[zoneId] = {
         staffId: zone.id_personal_asignado,
         staffName: assignedStaff?.nombre ?? "",
-        cleaningType: zone.tipo_limpieza_asignada ?? "",
+        cleaningType: "",
       };
     }
 
@@ -733,10 +733,6 @@ export async function updateRoom(
           updates.assignedCleaner !== undefined
             ? (updates.assignedCleaner?.staffId ?? null)
             : existingRoom.id_personal_asignado,
-        tipo_limpieza_asignada:
-          updates.assignedCleaner !== undefined
-            ? (updates.assignedCleaningType ?? null)
-            : existingRoom.tipo_limpieza_asignada,
         tiempo_limpieza:
           updates.tiempo_limpieza !== undefined
             ? updates.tiempo_limpieza
@@ -777,10 +773,6 @@ export async function updateRoom(
           updates.assignedCleaner !== undefined
             ? (updates.assignedCleaner?.staffId ?? null)
             : existingZone.id_personal_asignado,
-        tipo_limpieza_asignada:
-          updates.assignedCleaner !== undefined
-            ? (updates.assignedCleaningType ?? null)
-            : existingZone.tipo_limpieza_asignada,
         piso: updates.piso !== undefined ? updates.piso : existingZone.piso,
         tipo_espacio: "habitacion",
         tipo_habitacion: updates.tipo_habitacion ?? "normal",
@@ -813,7 +805,6 @@ export async function updateRoom(
       detalles_limpieza?: string | null;
       fecha_limpieza_programada?: string | null;
       id_personal_asignado?: string | null;
-      tipo_limpieza_asignada?: string | null;
       tiempo_limpieza?: number | null;
       actualizado_en: string;
     } = { actualizado_en: nowIso };
@@ -836,7 +827,6 @@ export async function updateRoom(
     }
     if (updates.assignedCleaner !== undefined) {
       zoneRow.id_personal_asignado = updates.assignedCleaner?.staffId ?? null;
-      zoneRow.tipo_limpieza_asignada = updates.assignedCleaningType ?? null;
     }
     if (updates.tiempo_limpieza !== undefined) zoneRow.tiempo_limpieza = updates.tiempo_limpieza;
 
@@ -868,7 +858,6 @@ export async function updateRoom(
     detalles_limpieza?: string | null;
     fecha_limpieza_programada?: string | null;
     id_personal_asignado?: string | null;
-    tipo_limpieza_asignada?: string | null;
     piso?: string | null;
     tipo_espacio?: string | null;
     tipo_habitacion?: string | null;
@@ -888,7 +877,6 @@ export async function updateRoom(
   }
   if (updates.assignedCleaner !== undefined) {
     row.id_personal_asignado = updates.assignedCleaner?.staffId ?? null;
-    row.tipo_limpieza_asignada = updates.assignedCleaningType ?? null;
   }
   if (updates.piso !== undefined) row.piso = updates.piso;
   if (updates.tipo_espacio !== undefined) row.tipo_espacio = updates.tipo_espacio;
@@ -1276,8 +1264,8 @@ export async function addEvent(event: HotelEvent): Promise<void> {
     accion: event.action || "No Registrado",
     nombre_huesped: event.guest,
     responsable: event.actor && event.actor !== "No Registrado" ? event.actor : null,
-    id_personal: event.cleanerId,
-    tipo_limpieza: event.cleaningType,
+    id_personal: event.cleanerId?.trim() || null,
+    tipo_limpieza: event.cleaningType?.trim() || null,
     creado_en: event.time || new Date().toISOString(),
   });
   if (error) throw new Error(`No se pudo registrar el evento: ${error.message}`);
@@ -1584,11 +1572,11 @@ export async function deleteStaff(id: string): Promise<void> {
   try {
     await supabase
       .from("habitaciones")
-      .update({ id_personal_asignado: null, tipo_limpieza_asignada: null })
+      .update({ id_personal_asignado: null })
       .eq("id_personal_asignado", cleanId);
     await supabase
       .from("zonas_comunes")
-      .update({ id_personal_asignado: null, tipo_limpieza_asignada: null })
+      .update({ id_personal_asignado: null })
       .eq("id_personal_asignado", cleanId);
     await supabase.from("asignaciones_habitacion").delete().eq("id_personal", cleanId);
     await supabase.from("novedades").delete().eq("id_personal", cleanId);

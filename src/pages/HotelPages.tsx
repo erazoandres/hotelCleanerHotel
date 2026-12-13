@@ -2023,7 +2023,10 @@ export function CleaningPage() {
         guest: state.guests[roomId] ?? null,
         actor: session?.user.email ?? "Administrador",
         cleanerId: state.assignedCleanings[roomId]?.staffId ?? null,
-        cleaningType: state.assignedCleanings[roomId]?.cleaningType ?? null,
+        cleaningType:
+          state.assignedCleanings[roomId]?.cleaningType ||
+          state.servicePlans[roomId] ||
+          null,
         time: new Date().toISOString(),
       });
       await refresh();
@@ -2049,7 +2052,10 @@ export function CleaningPage() {
         guest: state.guests[roomId] ?? null,
         actor: session?.user.email ?? "Administrador",
         cleanerId: state.assignedCleanings[roomId]?.staffId ?? null,
-        cleaningType: state.assignedCleanings[roomId]?.cleaningType ?? null,
+        cleaningType:
+          state.assignedCleanings[roomId]?.cleaningType ||
+          state.servicePlans[roomId] ||
+          null,
         time: new Date().toISOString(),
       });
       await refresh();
@@ -4213,7 +4219,6 @@ export function CleanerPortal() {
         nombre_huesped: "Carlos Mendoza",
         plan_limpieza: "Semanal",
         detalles_limpieza: "Preparar cama y toallas de repuesto.",
-        tipo_limpieza_asignada: "Salida",
         fecha_limpieza_programada: todayIso,
       },
       {
@@ -4222,7 +4227,6 @@ export function CleanerPortal() {
         nombre_huesped: "Elena Soto",
         plan_limpieza: "Mensual",
         detalles_limpieza: "Cambio de sábanas y reposición de amenities.",
-        tipo_limpieza_asignada: "Estadía",
         fecha_limpieza_programada: todayIso,
       },
       {
@@ -4231,7 +4235,6 @@ export function CleanerPortal() {
         nombre_huesped: "Mateo Silva",
         plan_limpieza: "Estándar",
         detalles_limpieza: "Habitación entregada limpia y desinfectada.",
-        tipo_limpieza_asignada: "General",
         fecha_limpieza_programada: todayIso,
         actualizado_en: todayIso,
       },

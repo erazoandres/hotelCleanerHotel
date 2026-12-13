@@ -389,7 +389,7 @@ Deno.serve(async (request) => {
 
     if (action === "deactivate_staff" || action === "delete_staff") {
       const { error: roomsError } = await admin.from("habitaciones")
-        .update({ id_personal_asignado: null, tipo_limpieza_asignada: null })
+        .update({ id_personal_asignado: null })
         .eq("id_personal_asignado", staffId);
       if (roomsError) throw roomsError;
 
