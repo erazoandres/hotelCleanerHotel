@@ -509,8 +509,12 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   const roomFloor = state.floors[roomId] || detectFloor(roomId);
   const roomSpaceType = state.spaceTypes[roomId] || detectSpaceType(roomId);
   const roomCleaningTime = state.cleaningTimes?.[roomId] ?? 30;
+  const normalizedInitialStatus: RoomStatus =
+    roomSpaceType === "zona_comun" && (roomStatus === "free" || roomStatus === "occupied")
+      ? "pending"
+      : roomStatus;
 
-  const [status, setStatus] = useState(roomStatus);
+  const [status, setStatus] = useState(normalizedInitialStatus);
   const [guest, setGuest] = useState(roomGuest);
   const [servicePlan, setServicePlan] = useState(roomServicePlan);
   const [cleaningDetails, setCleaningDetails] = useState(roomCleaningDetails);
@@ -558,7 +562,7 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   }, [state?.floors, state?.spaceTypes, piso]);
 
   function handleCancel() {
-    setStatus(roomStatus);
+    setStatus(normalizedInitialStatus);
     setGuest(roomGuest);
     setServicePlan(roomServicePlan);
     setCleaningDetails(roomCleaningDetails);
@@ -574,7 +578,7 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   }
 
   useEffect(() => {
-    setStatus(roomStatus);
+    setStatus(normalizedInitialStatus);
     setGuest(roomGuest);
     setServicePlan(roomServicePlan);
     setCleaningDetails(roomCleaningDetails);
@@ -585,21 +589,21 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
     setTipoEspacio(roomSpaceType);
     setTiempoLimpieza(roomCleaningTime);
     setIsEditing(false);
-  }, [roomId, roomStatus, roomGuest, roomServicePlan, roomCleaningDetails, roomScheduledCleaningDate, assignment?.staffId, assignment?.cleaningType, roomFloor, roomSpaceType, roomCleaningTime]);
+  }, [roomId, normalizedInitialStatus, roomGuest, roomServicePlan, roomCleaningDetails, roomScheduledCleaningDate, assignment?.staffId, assignment?.cleaningType, roomFloor, roomSpaceType, roomCleaningTime]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isCommonArea && (status === "free" || status === "occupied")) {
-      setError("Las áreas compartidas solo pueden tener estado Pendiente, En limpieza o Finalizada.");
-      return;
-    }
+    const effectiveStatus: RoomStatus =
+      isCommonArea && (status === "free" || status === "occupied")
+        ? "pending"
+        : status;
     setSaving(true);
     setError(null);
     setSuccess(null);
     const previousStatus = roomStatus;
     try {
       await updateRoom(roomId, {
-        status,
+        status: effectiveStatus,
         guest: isCommonArea ? null : guest.trim() || null,
         servicePlan: servicePlan.trim().toLowerCase() === "salida" ? null : servicePlan.trim() || null,
         cleaningDetails: cleaningDetails.trim() || null,
