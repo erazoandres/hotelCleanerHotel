@@ -1235,7 +1235,7 @@ function CreateSpaceOrFloorModal({
         floorName: cleanFloor,
         structures: selectedStructures.map((name) => ({
           name,
-          type: detectSpaceType(name),
+          type: "zona_comun",
           cleaningDuration: 30,
         })),
         actor: session?.user?.email ?? "Administrador",

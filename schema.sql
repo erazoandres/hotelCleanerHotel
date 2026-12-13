@@ -106,6 +106,8 @@ ALTER TABLE public.habitaciones
 ALTER TABLE public.habitaciones
   ADD COLUMN IF NOT EXISTS numero_doble TEXT;
 ALTER TABLE public.habitaciones
+  ADD COLUMN IF NOT EXISTS tiempo_limpieza INTEGER DEFAULT 30;
+ALTER TABLE public.habitaciones
   ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 ALTER TABLE public.habitaciones

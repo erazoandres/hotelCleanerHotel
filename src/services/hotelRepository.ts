@@ -347,6 +347,18 @@ export function detectSpaceType(
     "calistenia",
     "roof",
     "rooftop",
+    "balcon",
+    "balcón",
+    "bodega",
+    "deposito",
+    "depósito",
+    "azotea",
+    "cuarto util",
+    "cuarto útil",
+    "cocina",
+    "pasadizo",
+    "corredor",
+    "mirador",
   ];
   if (commonKeywords.some((kw) => lower.includes(kw))) {
     return "zona_comun";
@@ -600,6 +612,43 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
 
 export const getRemoteHotelState = fetchRemoteState;
 
+const OPTIONAL_HABITACIONES_COLUMNS = [
+  "piso",
+  "tipo_espacio",
+  "tipo_habitacion",
+  "numero_doble",
+  "tiempo_limpieza",
+] as const;
+
+type OptionalHabitacionesColumn = (typeof OPTIONAL_HABITACIONES_COLUMNS)[number];
+
+function extractMissingHabitacionColumn(
+  error: { message?: string; details?: string; hint?: string; code?: string } | null,
+): OptionalHabitacionesColumn | null {
+  if (!error) return null;
+  const text = `${error.message ?? ""} ${error.details ?? ""} ${error.hint ?? ""}`.toLowerCase();
+  const isMissingColumnError =
+    error.code === "PGRST204" ||
+    error.code === "42703" ||
+    text.includes("could not find the") ||
+    (text.includes("column") && text.includes("does not exist")) ||
+    text.includes("schema cache");
+
+  if (!isMissingColumnError) return null;
+
+  for (const col of OPTIONAL_HABITACIONES_COLUMNS) {
+    if (
+      text.includes(`'${col}'`) ||
+      text.includes(`"${col}"`) ||
+      text.includes(`.${col}`) ||
+      text.includes(` ${col} `)
+    ) {
+      return col;
+    }
+  }
+  return null;
+}
+
 export async function updateRoom(
   roomId: string,
   updates: RoomUpdate,
@@ -644,39 +693,30 @@ export async function updateRoom(
   if (updates.numero_doble !== undefined) row.numero_doble = updates.numero_doble;
   if (updates.tiempo_limpieza !== undefined) row.tiempo_limpieza = updates.tiempo_limpieza;
 
-  let { error } =
+  const executeUpdate = async () =>
     row.estado === undefined
-      ? await supabase
+      ? supabase
           .from("habitaciones")
           .update(row)
           .eq("id_habitacion", String(roomId))
-      : await supabase
+      : supabase
           .from("habitaciones")
           .upsert({ id_habitacion: String(roomId), ...row, estado: row.estado });
 
-  // Si falla por columnas que aún no existen en la BD, reintentar sin las columnas nuevas
-  if (
-    error &&
-    (updates.piso !== undefined ||
-      updates.tipo_espacio !== undefined ||
-      updates.tipo_habitacion !== undefined ||
-      updates.numero_doble !== undefined ||
-      updates.tiempo_limpieza !== undefined)
-  ) {
-    delete row.piso;
-    delete row.tipo_espacio;
-    delete row.tipo_habitacion;
-    delete row.numero_doble;
-    delete row.tiempo_limpieza;
-    const retry =
-      row.estado === undefined
-        ? await supabase
-            .from("habitaciones")
-            .update(row)
-            .eq("id_habitacion", String(roomId))
-        : await supabase
-            .from("habitaciones")
-            .upsert({ id_habitacion: String(roomId), ...row, estado: row.estado });
+  let { error } = await executeUpdate();
+
+  // Si falla por una columna opcional que aún no existe en la BD, omitir solo esa columna y reintentar
+  for (let attempt = 0; attempt < OPTIONAL_HABITACIONES_COLUMNS.length && error; attempt += 1) {
+    const missingCol = extractMissingHabitacionColumn(error);
+    if (!missingCol || row[missingCol] === undefined) break;
+    if (missingCol === "tipo_espacio" && updates.tipo_espacio === "zona_comun") {
+      throw new Error(
+        "La columna 'tipo_espacio' no existe en la tabla 'public.habitaciones' de Supabase. Ejecuta el script SQL 'supabase/patches/habitaciones-pisos-zonas-comunes.sql' para poder guardar zonas comunes.",
+      );
+    }
+    console.warn(`Columna '${missingCol}' no disponible en habitaciones, reintentando sin ella:`, error.message);
+    delete row[missingCol];
+    const retry = await executeUpdate();
     error = retry.error;
   }
 
@@ -725,7 +765,18 @@ export async function createRoom(data: {
     throw new Error(`Ya existe un espacio con el identificador "${roomId}".`);
   }
 
-  const fullRow = {
+  const insertRow: {
+    id_habitacion: string;
+    estado: string;
+    nombre_huesped: string | null;
+    plan_limpieza: string | null;
+    piso?: string | null;
+    tipo_espacio?: string | null;
+    tipo_habitacion?: string | null;
+    numero_doble?: string | null;
+    tiempo_limpieza?: number | null;
+    actualizado_en: string;
+  } = {
     id_habitacion: roomId,
     estado: status,
     nombre_huesped: data.guest?.trim() || null,
@@ -738,36 +789,40 @@ export async function createRoom(data: {
     actualizado_en: new Date().toISOString(),
   };
 
-  const { error: fullError } = await supabase
+  let { error: insertError } = await supabase
     .from("habitaciones")
-    .insert(fullRow);
+    .insert(insertRow);
 
-  if (fullError) {
-    if (fullError.message?.includes("schema cache") || (fullError as { code?: string }).code === "PGRST205") {
+  if (insertError) {
+    if (insertError.message?.includes("schema cache") && (insertError as { code?: string }).code === "PGRST205") {
       throw new Error(
         "La tabla 'public.habitaciones' no existe en Supabase. Ejecuta el script SQL 'crear-o-reparar-tabla-habitaciones.sql' en tu panel de Supabase.",
       );
     }
 
-    // Si falla porque las columnas nuevas aún no existen en la BD, reintentar con las base
-    console.warn("Fallo al insertar con nuevas columnas, intentando inserción base:", fullError.message);
-    const baseRow = {
-      id_habitacion: roomId,
-      estado: status,
-      nombre_huesped: data.guest?.trim() || null,
-      plan_limpieza: data.plan?.trim() || null,
-      actualizado_en: new Date().toISOString(),
-    };
-    const { error: baseError } = await supabase
-      .from("habitaciones")
-      .insert(baseRow);
-    if (baseError) {
-      if (baseError.message?.includes("schema cache") || (baseError as { code?: string }).code === "PGRST205") {
+    // Si falla por una columna opcional específica (ej. tiempo_limpieza aún no migrada),
+    // omitir SOLO esa columna para no perder tipo_espacio ni piso.
+    for (let attempt = 0; attempt < OPTIONAL_HABITACIONES_COLUMNS.length && insertError; attempt += 1) {
+      const missingCol = extractMissingHabitacionColumn(insertError);
+      if (!missingCol || insertRow[missingCol] === undefined) break;
+      if (missingCol === "tipo_espacio" && spaceType === "zona_comun") {
+        throw new Error(
+          "La columna 'tipo_espacio' no existe en la tabla 'public.habitaciones' de Supabase. Ejecuta el script SQL 'supabase/patches/habitaciones-pisos-zonas-comunes.sql' para poder guardar zonas comunes.",
+        );
+      }
+      console.warn(`Columna '${missingCol}' no disponible al crear espacio, reintentando sin ella:`, insertError.message);
+      delete insertRow[missingCol];
+      const retry = await supabase.from("habitaciones").insert(insertRow);
+      insertError = retry.error;
+    }
+
+    if (insertError) {
+      if ((insertError as { code?: string }).code === "PGRST205") {
         throw new Error(
           "La tabla 'public.habitaciones' no existe en Supabase. Ejecuta el script 'crear-o-reparar-tabla-habitaciones.sql' en el Editor SQL de Supabase.",
         );
       }
-      throw new Error(`No se pudo crear el espacio: ${baseError.message}`);
+      throw new Error(`No se pudo crear el espacio: ${insertError.message}`);
     }
   }
 
@@ -849,7 +904,7 @@ export async function createFloorWithStructures(data: CreateFloorPayload): Promi
     }
     existingSet.add(targetId.toLowerCase());
 
-    const spaceType = st.type ?? detectSpaceType(rawName);
+    const spaceType = st.type ?? "zona_comun";
     const roomType = st.roomType ?? (spaceType === "habitacion" ? detectRoomType(rawName) : "normal");
     const duration = st.cleaningDuration && st.cleaningDuration > 0 ? st.cleaningDuration : 30;
     const initialStatus = st.status ?? "free";
