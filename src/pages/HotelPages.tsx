@@ -69,6 +69,12 @@ const editableStatuses: RoomStatus[] = [
   "finished",
 ];
 
+const commonAreaEditableStatuses: RoomStatus[] = [
+  "pending",
+  "cleaning",
+  "finished",
+];
+
 const cleaningServicePlans = ["Semanal", "Mensual", "Premium"] as const;
 const CLEANING_DURATION_OPTIONS = [30, 60, 90, 120, 150] as const;
 const roomPhotos = [bedroom1, bedroom2, bedroom3];
@@ -522,6 +528,9 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   const [isEditing, setIsEditing] = useState(false);
 
   const isCommonArea = tipoEspacio === "zona_comun";
+  const visibleEditableStatuses = isCommonArea
+    ? commonAreaEditableStatuses
+    : editableStatuses;
   const availableCleaningServicePlans = isCommonArea
     ? ["Diario", ...cleaningServicePlans]
     : cleaningServicePlans;
@@ -580,6 +589,10 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isCommonArea && (status === "free" || status === "occupied")) {
+      setError("Las áreas compartidas solo pueden tener estado Pendiente, En limpieza o Finalizada.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -587,7 +600,7 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
     try {
       await updateRoom(roomId, {
         status,
-        guest: guest.trim() || null,
+        guest: isCommonArea ? null : guest.trim() || null,
         servicePlan: servicePlan.trim().toLowerCase() === "salida" ? null : servicePlan.trim() || null,
         cleaningDetails: cleaningDetails.trim() || null,
         scheduledCleaningDate: scheduledCleaningDate || null,
@@ -723,7 +736,13 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
           <select
             disabled={!isEditing || saving}
             value={tipoEspacio}
-            onChange={(e) => setTipoEspacio(e.target.value as "habitacion" | "zona_comun")}
+            onChange={(e) => {
+              const nextType = e.target.value as "habitacion" | "zona_comun";
+              setTipoEspacio(nextType);
+              if (nextType === "zona_comun" && (status === "free" || status === "occupied")) {
+                setStatus("pending");
+              }
+            }}
           >
             <option value="habitacion">Habitación</option>
             <option value="zona_comun">Área Compartida</option>
@@ -747,7 +766,10 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
           Estado
           <select disabled={!isEditing || saving} value={status} onChange={(event) => setStatus(event.target.value as RoomStatus)}>
             {status === "unknown" && <option value="unknown" disabled>Sin estado</option>}
-            {editableStatuses.map((value) => (
+            {isCommonArea && (status === "free" || status === "occupied") && (
+              <option value={status} disabled>{statusLabels[status]} (solo habitaciones)</option>
+            )}
+            {visibleEditableStatuses.map((value) => (
               <option key={value} value={value}>{statusLabels[value]}</option>
             ))}
           </select>

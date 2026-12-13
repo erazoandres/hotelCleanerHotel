@@ -739,8 +739,9 @@ export async function createRoom(data: {
   const roomId = data.id.trim();
   if (!roomId) throw new Error("El identificador o nombre es obligatorio.");
 
-  const status = statusToDatabase[data.estado ?? "free"] ?? "libre";
   const spaceType = data.tipo_espacio ?? detectSpaceType(roomId);
+  const defaultStatus: RoomStatus = spaceType === "zona_comun" ? "pending" : "free";
+  const status = statusToDatabase[data.estado ?? defaultStatus] ?? (spaceType === "zona_comun" ? "pendiente" : "libre");
   const floor = data.piso?.trim() || detectFloor(roomId, undefined, spaceType === "zona_comun");
   const roomType = "normal";
   const doubleNumber = null;
@@ -832,7 +833,7 @@ export async function createRoom(data: {
     const creator = data.actor?.trim() || "Administrador";
     await addEvent({
       room: roomId,
-      status: data.estado ?? "free",
+      status: data.estado ?? defaultStatus,
       action: `${spaceLabel}: ${roomId} (${floor})`,
       guest: data.guest?.trim() || null,
       actor: creator,
@@ -907,7 +908,7 @@ export async function createFloorWithStructures(data: CreateFloorPayload): Promi
     const spaceType = st.type ?? "zona_comun";
     const roomType = st.roomType ?? (spaceType === "habitacion" ? detectRoomType(rawName) : "normal");
     const duration = st.cleaningDuration && st.cleaningDuration > 0 ? st.cleaningDuration : 30;
-    const initialStatus = st.status ?? "free";
+    const initialStatus = st.status ?? (spaceType === "zona_comun" ? "pending" : "free");
 
     try {
       await createRoom({
