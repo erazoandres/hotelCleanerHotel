@@ -617,7 +617,6 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
           : status;
     const effectiveRecurringStay =
       !isCommonArea &&
-      Boolean(guest.trim()) &&
       ["semanal", "mensual"].includes(servicePlan.trim().toLocaleLowerCase("es")) &&
       recurringStay;
     const effectiveStatus: RoomStatus =
@@ -817,11 +816,7 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
             <input
               disabled={!isEditing || saving}
               value={guest}
-              onChange={(event) => {
-                const nextGuest = event.target.value;
-                setGuest(nextGuest);
-                if (!nextGuest.trim()) setRecurringStay(false);
-              }}
+              onChange={(event) => setGuest(event.target.value)}
             />
           </label>
         )}
@@ -876,7 +871,6 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
               disabled={
                 !isEditing ||
                 saving ||
-                !guest.trim() ||
                 !["semanal", "mensual"].includes(servicePlan.trim().toLocaleLowerCase("es"))
               }
               onChange={(event) => {

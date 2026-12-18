@@ -81,7 +81,6 @@ BEGIN
   UPDATE public.habitaciones h
   SET estado = CASE
         WHEN h.estancia_recurrente IS TRUE
-          AND NULLIF(btrim(h.nombre_huesped), '') IS NOT NULL
           AND h.fecha_limpieza_programada IS NOT NULL
           AND lower(btrim(COALESCE(h.plan_limpieza, ''))) IN ('semanal', 'mensual')
           THEN 'ocupada'
@@ -89,7 +88,6 @@ BEGIN
       END,
       fecha_limpieza_programada = CASE
         WHEN h.estancia_recurrente IS TRUE
-          AND NULLIF(btrim(h.nombre_huesped), '') IS NOT NULL
           AND h.fecha_limpieza_programada IS NOT NULL
           AND lower(btrim(COALESCE(h.plan_limpieza, ''))) IN ('semanal', 'mensual')
           THEN public.siguiente_fecha_limpieza_recurrente(
