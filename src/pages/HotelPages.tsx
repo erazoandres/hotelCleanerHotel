@@ -498,6 +498,8 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   const roomServicePlan = rawServicePlan.trim().toLowerCase() === "salida" ? "" : rawServicePlan;
   const roomCleaningDetails = state.cleaningDetails[roomId] ?? "";
   const roomScheduledCleaningDate = state.scheduledCleaningDates[roomId] ?? "";
+  const roomCleaningAnchorDate = state.cleaningAnchorDates[roomId] ?? roomScheduledCleaningDate;
+  const roomRecurringStay = state.recurringStays[roomId] ?? false;
   const assignment = state.assignedCleanings[roomId];
   const roomFloor = state.floors[roomId] || detectFloor(roomId);
   const roomSpaceType = state.spaceTypes[roomId] || detectSpaceType(roomId);
@@ -512,6 +514,8 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
   const [servicePlan, setServicePlan] = useState(roomServicePlan);
   const [cleaningDetails, setCleaningDetails] = useState(roomCleaningDetails);
   const [scheduledCleaningDate, setScheduledCleaningDate] = useState(roomScheduledCleaningDate);
+  const [cleaningAnchorDate, setCleaningAnchorDate] = useState(roomCleaningAnchorDate);
+  const [recurringStay, setRecurringStay] = useState(roomRecurringStay);
   const [staffId, setStaffId] = useState(assignment?.staffId ?? "");
   const [cleaningType, setCleaningType] = useState(assignment?.cleaningType ?? "");
   const [piso, setPiso] = useState(roomFloor);
@@ -560,6 +564,8 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
     setServicePlan(roomServicePlan);
     setCleaningDetails(roomCleaningDetails);
     setScheduledCleaningDate(roomScheduledCleaningDate);
+    setCleaningAnchorDate(roomCleaningAnchorDate);
+    setRecurringStay(roomRecurringStay);
     setStaffId(assignment?.staffId ?? "");
     setCleaningType(assignment?.cleaningType ?? "");
     setPiso(roomFloor);
@@ -576,13 +582,15 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
     setServicePlan(roomServicePlan);
     setCleaningDetails(roomCleaningDetails);
     setScheduledCleaningDate(roomScheduledCleaningDate);
+    setCleaningAnchorDate(roomCleaningAnchorDate);
+    setRecurringStay(roomRecurringStay);
     setStaffId(assignment?.staffId ?? "");
     setCleaningType(assignment?.cleaningType ?? "");
     setPiso(roomFloor);
     setTipoEspacio(roomSpaceType);
     setTiempoLimpieza(roomCleaningTime);
     setIsEditing(false);
-  }, [roomId, normalizedInitialStatus, roomGuest, roomServicePlan, roomCleaningDetails, roomScheduledCleaningDate, assignment?.staffId, assignment?.cleaningType, roomFloor, roomSpaceType, roomCleaningTime]);
+  }, [roomId, normalizedInitialStatus, roomGuest, roomServicePlan, roomCleaningDetails, roomScheduledCleaningDate, roomCleaningAnchorDate, roomRecurringStay, assignment?.staffId, assignment?.cleaningType, roomFloor, roomSpaceType, roomCleaningTime]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -601,12 +609,22 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
       status === "finished" &&
       Boolean(staffId) &&
       (staffId !== (assignment?.staffId ?? "") || scheduledCleaningDate !== roomScheduledCleaningDate);
-    const effectiveStatus: RoomStatus =
+    const baseStatus: RoomStatus =
       isReassignedOrRescheduledFromFinished
         ? "pending"
         : isCommonArea && (status === "free" || status === "occupied")
           ? "pending"
           : status;
+    const effectiveRecurringStay =
+      !isCommonArea &&
+      Boolean(guest.trim()) &&
+      ["semanal", "mensual"].includes(servicePlan.trim().toLocaleLowerCase("es")) &&
+      recurringStay;
+    const effectiveStatus: RoomStatus =
+      effectiveRecurringStay && baseStatus !== "cleaning" ? "occupied" : baseStatus;
+    const effectiveAnchorDate = effectiveRecurringStay
+      ? cleaningAnchorDate || scheduledCleaningDate
+      : null;
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -618,6 +636,8 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
         servicePlan: servicePlan.trim().toLowerCase() === "salida" ? null : servicePlan.trim() || null,
         cleaningDetails: cleaningDetails.trim() || null,
         scheduledCleaningDate: scheduledCleaningDate || null,
+        recurringStay: effectiveRecurringStay,
+        cleaningAnchorDate: effectiveAnchorDate,
         assignedCleaner: staffId ? { staffId } : null,
         assignedCleaningType: staffId ? cleaningType.trim() || null : null,
         piso: piso.trim() || null,
@@ -647,6 +667,9 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
       if (cleanServicePlan !== prevServicePlan) {
         changes.push(`Plan: ${cleanServicePlan || "Ninguno"}`);
       }
+      if (effectiveRecurringStay !== roomRecurringStay) {
+        changes.push(`Limpieza recurrente: ${effectiveRecurringStay ? "Activada" : "Desactivada"}`);
+      }
       const prevStaffId = assignment?.staffId || null;
       const cleanStaffId = staffId || null;
       if (cleanStaffId !== prevStaffId) {
@@ -664,7 +687,7 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
       if (changes.length > 0) {
         const eventRecord: HotelEvent = {
           room: roomId,
-          status,
+          status: effectiveStatus,
           action: changes.join(" | "),
           guest: cleanGuest,
           actor: session?.user?.email ?? "Administrador",
@@ -791,7 +814,15 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
         {!isCommonArea && (
           <label>
             Huésped
-            <input disabled={!isEditing || saving} value={guest} onChange={(event) => setGuest(event.target.value)} />
+            <input
+              disabled={!isEditing || saving}
+              value={guest}
+              onChange={(event) => {
+                const nextGuest = event.target.value;
+                setGuest(nextGuest);
+                if (!nextGuest.trim()) setRecurringStay(false);
+              }}
+            />
           </label>
         )}
         <label>
@@ -799,7 +830,13 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
           <select
             disabled={!isEditing || saving}
             value={servicePlan.trim().toLowerCase() === "salida" ? "" : servicePlan}
-            onChange={(event) => setServicePlan(event.target.value)}
+            onChange={(event) => {
+              const nextPlan = event.target.value;
+              setServicePlan(nextPlan);
+              if (!["semanal", "mensual"].includes(nextPlan.trim().toLocaleLowerCase("es"))) {
+                setRecurringStay(false);
+              }
+            }}
           >
             <option value="">Sin servicio asignado</option>
             {!availableCleaningServicePlans.some((plan) => plan.toLowerCase() === servicePlan.trim().toLowerCase()) &&
@@ -823,12 +860,36 @@ function RoomCard({ roomId, onDelete }: { roomId: string; onDelete?: () => void 
             onChange={(event) => {
               const nextDate = event.target.value;
               setScheduledCleaningDate(nextDate);
+              setCleaningAnchorDate(nextDate);
               if (status === "finished" && nextDate && staffId) {
                 setStatus("pending");
               }
             }}
           />
         </label>
+        {!isCommonArea && (
+          <label className="form-wide" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <input
+              type="checkbox"
+              style={{ width: "auto", minHeight: 0, padding: 0 }}
+              checked={recurringStay}
+              disabled={
+                !isEditing ||
+                saving ||
+                !guest.trim() ||
+                !["semanal", "mensual"].includes(servicePlan.trim().toLocaleLowerCase("es"))
+              }
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                setRecurringStay(enabled);
+                if (enabled && !cleaningAnchorDate) {
+                  setCleaningAnchorDate(scheduledCleaningDate);
+                }
+              }}
+            />
+            Mantener limpieza recurrente durante la estancia
+          </label>
+        )}
         <label>
           Personal asignado
           <select

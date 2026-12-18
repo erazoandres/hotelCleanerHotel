@@ -29,7 +29,7 @@ const statusFromDatabase: Record<string, RoomStatus> = {
   finalizado: "finished",
 };
 
-function dateInputValue(value: string | null): string | null {
+function dateInputValue(value: string | null | undefined): string | null {
   const date = value?.trim().match(/^(\d{4}-\d{2}-\d{2})(?:$|[T\s])/i)?.[1];
   if (!date) return null;
   const parsed = new Date(`${date}T00:00:00Z`);
@@ -497,6 +497,8 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
     servicePlans: {},
     cleaningDetails: {},
     scheduledCleaningDates: {},
+    cleaningAnchorDates: {},
+    recurringStays: {},
     assignedCleanings: {},
     roomAssignments: assignmentRows.map((assignment) => ({
       id: assignment.id_asignacion,
@@ -565,6 +567,9 @@ export async function fetchRemoteState(): Promise<RemoteHotelState> {
     }
     const scheduledDate = dateInputValue(room.fecha_limpieza_programada);
     if (scheduledDate) state.scheduledCleaningDates[room.id_habitacion] = scheduledDate;
+    const anchorDate = dateInputValue(room.fecha_ancla_limpieza);
+    if (anchorDate) state.cleaningAnchorDates[room.id_habitacion] = anchorDate;
+    state.recurringStays[room.id_habitacion] = room.estancia_recurrente === true;
     if (room.id_personal_asignado) {
       const assignedStaff = staffById.get(room.id_personal_asignado);
       state.assignedCleanings[room.id_habitacion] = {
@@ -769,6 +774,8 @@ export async function updateRoom(
           updates.scheduledCleaningDate !== undefined
             ? updates.scheduledCleaningDate
             : existingZone.fecha_limpieza_programada,
+        estancia_recurrente: updates.recurringStay ?? false,
+        fecha_ancla_limpieza: updates.cleaningAnchorDate ?? null,
         id_personal_asignado:
           updates.assignedCleaner !== undefined
             ? (updates.assignedCleaner?.staffId ?? null)
@@ -857,6 +864,8 @@ export async function updateRoom(
     plan_limpieza?: string | null;
     detalles_limpieza?: string | null;
     fecha_limpieza_programada?: string | null;
+    estancia_recurrente?: boolean;
+    fecha_ancla_limpieza?: string | null;
     id_personal_asignado?: string | null;
     piso?: string | null;
     tipo_espacio?: string | null;
@@ -875,6 +884,8 @@ export async function updateRoom(
   if (updates.scheduledCleaningDate !== undefined) {
     row.fecha_limpieza_programada = updates.scheduledCleaningDate;
   }
+  if (updates.recurringStay !== undefined) row.estancia_recurrente = updates.recurringStay;
+  if (updates.cleaningAnchorDate !== undefined) row.fecha_ancla_limpieza = updates.cleaningAnchorDate;
   if (updates.assignedCleaner !== undefined) {
     row.id_personal_asignado = updates.assignedCleaner?.staffId ?? null;
   }

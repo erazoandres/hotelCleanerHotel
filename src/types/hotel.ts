@@ -90,6 +90,8 @@ export interface RemoteHotelState {
   servicePlans: Record<string, string>;
   cleaningDetails: Record<string, string>;
   scheduledCleaningDates: Record<string, string>;
+  cleaningAnchorDates: Record<string, string>;
+  recurringStays: Record<string, boolean>;
   assignedCleanings: Record<string, CleanerAssignment>;
   roomAssignments: RoomAssignment[];
   cleaningWork: CleaningWork[];
@@ -109,6 +111,8 @@ export interface RoomUpdate {
   servicePlan?: string | null;
   cleaningDetails?: string | null;
   scheduledCleaningDate?: string | null;
+  recurringStay?: boolean;
+  cleaningAnchorDate?: string | null;
   assignedCleaner?: Pick<CleanerAssignment, "staffId"> | null;
   assignedCleaningType?: string | null;
   piso?: string | null;

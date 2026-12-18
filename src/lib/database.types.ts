@@ -28,6 +28,8 @@ export interface Database {
           plan_limpieza: string | null;
           detalles_limpieza: string | null;
           fecha_limpieza_programada: string | null;
+          estancia_recurrente?: boolean;
+          fecha_ancla_limpieza?: string | null;
           id_personal_asignado: string | null;
           piso?: string | null;
           tipo_espacio?: string | null;
