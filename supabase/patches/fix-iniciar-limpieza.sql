@@ -26,6 +26,39 @@ BEGIN
     RAISE EXCEPTION 'No hay una cuenta de aseo activa asociada a esta sesión.';
   END IF;
 
+  PERFORM pg_advisory_xact_lock(hashtextextended(trabajador.id_personal, 0));
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.habitaciones h
+    WHERE h.id_personal_asignado = trabajador.id_personal
+      AND h.estado = 'limpieza'
+  ) OR EXISTS (
+    SELECT 1
+    FROM public.zonas_comunes z
+    WHERE z.id_personal_asignado = trabajador.id_personal
+      AND z.estado = 'limpieza'
+  ) THEN
+    IF hab.id_habitacion IS NULL THEN
+      SELECT h.id_habitacion, h.estado, h.tipo_limpieza_asignada, h.id_personal_asignado
+      INTO hab
+      FROM public.habitaciones h
+      WHERE h.id_habitacion = p_id_habitacion;
+
+      IF hab.id_habitacion IS NULL THEN
+        SELECT z.id_zona_comun, z.estado, z.tipo_limpieza_asignada, z.id_personal_asignado
+        INTO hab
+        FROM public.zonas_comunes z
+        WHERE z.id_zona_comun = p_id_habitacion;
+      END IF;
+    END IF;
+
+    IF hab.estado = 'limpieza' THEN
+      RETURN TRUE;
+    END IF;
+    RAISE EXCEPTION 'Debe finalizar la habitación activa antes de iniciar otra.';
+  END IF;
+
   SELECT h.id_habitacion, h.estado, h.tipo_limpieza_asignada, h.id_personal_asignado
   INTO hab
   FROM public.habitaciones h
@@ -90,6 +123,8 @@ BEGIN
   IF trabajador.id_personal IS NULL THEN
     RAISE EXCEPTION 'No hay una cuenta de aseo activa asociada a esta sesión.';
   END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtextextended(trabajador.id_personal, 0));
 
   UPDATE public.habitaciones h
   SET estado = 'finalizado',

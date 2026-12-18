@@ -4201,6 +4201,35 @@ export function CleanerPortal() {
     setHistory(completedRooms);
   }
 
+  useEffect(() => {
+    const activeIds = rooms
+      .filter((room) => room.estado === "limpieza" || statusFromDb(room.estado) === "cleaning")
+      .map((room) => room.id_habitacion);
+    const activeSet = new Set(activeIds);
+
+    setStartedRooms((previous) => {
+      if (previous.size === activeSet.size && [...previous].every((id) => activeSet.has(id))) {
+        return previous;
+      }
+      try {
+        sessionStorage.setItem("cleaner_started_rooms", JSON.stringify(activeIds));
+      } catch {}
+      return activeSet;
+    });
+
+    setRoomStartTimes((previous) => {
+      const nowTime = Date.now();
+      const next: Record<string, number> = {};
+      for (const id of activeIds) {
+        next[id] = previous[id] || nowTime;
+      }
+      try {
+        sessionStorage.setItem("cleaner_room_start_times", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [rooms]);
+
   function loadDemoSession() {
     const now = new Date();
     const todayIso = now.toISOString();
@@ -4310,6 +4339,10 @@ export function CleanerPortal() {
   }
 
   async function handleStart(roomId: string) {
+    if (activeRooms.length > 0) {
+      setError("Debe finalizar el servicio de limpieza activo antes de iniciar otra habitación.");
+      return;
+    }
     setBusyRoom(roomId);
     setError(null);
     try {
@@ -4758,7 +4791,8 @@ export function CleanerPortal() {
                             <button
                               type="button"
                               className="button button-primary cleaner-action-btn"
-                              disabled={busyRoom === room.id_habitacion}
+                              disabled={busyRoom === room.id_habitacion || activeRooms.length > 0}
+                              title={activeRooms.length > 0 ? "Finaliza el servicio activo antes de iniciar otro" : undefined}
                               onClick={() => void handleStart(room.id_habitacion)}
                             >
                               <span className="material-symbol" aria-hidden="true">play_arrow</span>

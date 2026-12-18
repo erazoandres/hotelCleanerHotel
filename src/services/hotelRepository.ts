@@ -1512,34 +1512,6 @@ export async function startCleanerRoom(
     return;
   }
 
-  if (error && error.message.includes("Could not find the function")) {
-    // Intentar actualización directa de estado como fallback
-    const { data: updatedRows, error: directError } = await supabase
-      .from("habitaciones")
-      .update({ estado: "limpieza", actualizado_en: new Date().toISOString() })
-      .eq("id_habitacion", cleanRoomId)
-      .select("id_habitacion");
-
-    if (!directError && updatedRows && updatedRows.length > 0) {
-      return;
-    }
-
-    const { data: updatedZoneRows, error: directZoneError } = await supabase
-      .from("zonas_comunes")
-      .update({ estado: "limpieza", actualizado_en: new Date().toISOString() })
-      .eq("id_zona_comun", cleanRoomId)
-      .select("id_zona_comun");
-
-    if (!directZoneError && updatedZoneRows && updatedZoneRows.length > 0) {
-      return;
-    }
-
-    throw new Error(
-      "La función 'iniciar_limpieza_aseador' no está creada en tu base de datos de Supabase. " +
-      "Por favor ejecuta el script 'supabase/patches/fix-iniciar-limpieza.sql' en el Editor SQL de Supabase para crearla."
-    );
-  }
-
   if (error) {
     throw new Error(`No se pudo iniciar la limpieza: ${error.message}`);
   }
