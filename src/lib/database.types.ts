@@ -86,6 +86,7 @@ export interface Database {
           nombre_personal: string;
           id_habitacion: string;
           tipo_limpieza: string | null;
+          remuneracion_eur?: number | null;
           creado_en: string;
         },
         "id_personal" | "nombre_personal" | "id_habitacion"
@@ -103,6 +104,14 @@ export interface Database {
           creado_en: string;
         },
         "id_novedad" | "id_personal" | "nombre_personal" | "fecha" | "tipo" | "etiqueta"
+      >;
+      tarifas_limpieza: Table<
+        {
+          tipo_limpieza: string;
+          monto_eur: number;
+          actualizado_en: string;
+        },
+        "tipo_limpieza" | "monto_eur"
       >;
     };
     Views: Record<string, never>;
@@ -128,6 +137,7 @@ export interface Database {
           id_trabajo: number;
           id_habitacion: string;
           tipo_limpieza: string | null;
+          remuneracion_eur: number | null;
           creado_en: string;
         }[];
       };

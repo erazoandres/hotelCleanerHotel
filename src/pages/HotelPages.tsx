@@ -7,6 +7,7 @@ import { ModernAvatar3D, Avatar3DStylePicker } from "../components/ModernAvatar3
 import {
   addEvent,
   changeStaffPassword,
+  CLEANING_RATE_PLANS,
   createRoom,
   createFloorWithStructures,
   HOTEL_STRUCTURE_CATALOG,
@@ -18,17 +19,22 @@ import {
   detectFloor,
   detectRoomType,
   detectSpaceType,
+  DEFAULT_CLEANING_RATES,
   finishCleanerRoom,
   startCleanerRoom,
+  cleaningRateForType,
+  getCleaningRates,
   getCleanerHistory,
   getCleanerProfile,
   getCleanerRooms,
   loginCleaner,
   logoutCleaner,
   resetCleanerPassword,
+  saveCleaningRates,
   updateStaff,
   updateRoom,
 } from "../services/hotelRepository";
+import type { CleaningRatePlan, CleaningRates } from "../services/hotelRepository";
 import bedroom1 from "../assets/rooms/bedroom-01.jpg";
 import bedroom2 from "../assets/rooms/bedroom-02.jpg";
 import bedroom3 from "../assets/rooms/bedroom-03.jpg";
@@ -78,6 +84,19 @@ const commonAreaEditableStatuses: RoomStatus[] = [
 const cleaningServicePlans = ["Semanal", "Mensual", "Premium"] as const;
 const CLEANING_DURATION_OPTIONS = [30, 60, 90, 120, 150] as const;
 const roomPhotos = [bedroom1, bedroom2, bedroom3];
+const cleaningRatePlanLabels: Record<CleaningRatePlan, string> = {
+  Premium: "Plan Premium",
+  Semanal: "Plan Semanal",
+  Mensual: "Plan Mensual",
+};
+
+function formatEur(value: number): string {
+  return new Intl.NumberFormat("es-ES", {
+    style: "currency",
+    currency: "EUR",
+    minimumFractionDigits: 2,
+  }).format(value);
+}
 
 function ActionMessage({
   error,
@@ -3059,11 +3078,103 @@ export function StaffPage() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cleaningRates, setCleaningRates] = useState<CleaningRates>({
+    ...DEFAULT_CLEANING_RATES,
+  });
+  const [rateDraft, setRateDraft] = useState<Record<CleaningRatePlan, string>>({
+    Premium: String(DEFAULT_CLEANING_RATES.Premium),
+    Semanal: String(DEFAULT_CLEANING_RATES.Semanal),
+    Mensual: String(DEFAULT_CLEANING_RATES.Mensual),
+  });
+  const [ratesLoading, setRatesLoading] = useState(true);
+  const [ratesEditing, setRatesEditing] = useState(false);
+  const [rateSaving, setRateSaving] = useState(false);
+  const [rateError, setRateError] = useState<string | null>(null);
+  const [rateSuccess, setRateSuccess] = useState<string | null>(null);
+  const [pendingCleaningRates, setPendingCleaningRates] = useState<CleaningRates | null>(null);
 
   useEffect(() => {
     const interval = window.setInterval(() => setReportNow(Date.now()), 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getCleaningRates()
+      .then((rates) => {
+        if (!active) return;
+        setCleaningRates(rates);
+        setRateDraft({
+          Premium: String(rates.Premium),
+          Semanal: String(rates.Semanal),
+          Mensual: String(rates.Mensual),
+        });
+      })
+      .catch((loadError: unknown) => {
+        if (active) setRateError(messageOf(loadError));
+      })
+      .finally(() => {
+        if (active) setRatesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function beginRateEditing() {
+    setRateDraft({
+      Premium: String(cleaningRates.Premium),
+      Semanal: String(cleaningRates.Semanal),
+      Mensual: String(cleaningRates.Mensual),
+    });
+    setRateError(null);
+    setRateSuccess(null);
+    setRatesEditing(true);
+  }
+
+  function requestRateSave() {
+    const updatedRates: CleaningRates = {
+      Premium: Number(rateDraft.Premium),
+      Semanal: Number(rateDraft.Semanal),
+      Mensual: Number(rateDraft.Mensual),
+    };
+    const invalidPlan = CLEANING_RATE_PLANS.find(
+      (plan) =>
+        !rateDraft[plan].trim() ||
+        !Number.isFinite(updatedRates[plan]) ||
+        updatedRates[plan] < 0 ||
+        updatedRates[plan] > 999999999.99,
+    );
+    if (invalidPlan) {
+      setRateError(`Ingresa un monto válido para ${cleaningRatePlanLabels[invalidPlan]}.`);
+      return;
+    }
+
+    setRateError(null);
+    setPendingCleaningRates(updatedRates);
+  }
+
+  async function confirmRateSave() {
+    if (!pendingCleaningRates) return;
+    setRateSaving(true);
+    setRateError(null);
+    try {
+      await saveCleaningRates(pendingCleaningRates);
+      setCleaningRates(pendingCleaningRates);
+      setRateDraft({
+        Premium: String(pendingCleaningRates.Premium),
+        Semanal: String(pendingCleaningRates.Semanal),
+        Mensual: String(pendingCleaningRates.Mensual),
+      });
+      setPendingCleaningRates(null);
+      setRatesEditing(false);
+      setRateSuccess("Las remuneraciones se guardaron correctamente.");
+    } catch (saveError: unknown) {
+      setRateError(messageOf(saveError));
+    } finally {
+      setRateSaving(false);
+    }
+  }
 
   const reportPeriod = useMemo(() => {
     const start = new Date(`${reportStart}T00:00:00`);
@@ -3365,6 +3476,95 @@ export function StaffPage() {
         </div>
       </div>
       <ActionMessage error={error} success={success} />
+      {!selectedStaff && (
+        <section className="page-card" aria-labelledby="cleaning-rate-heading" style={{ padding: 20 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
+            <div>
+              <p className="eyebrow">Configuración de pagos</p>
+              <h2 id="cleaning-rate-heading" style={{ margin: "4px 0 6px" }}>Remuneración por tipo de limpieza</h2>
+              <p className="muted" style={{ margin: 0 }}>
+                Las tarifas se aplican a los servicios nuevos. Cada limpieza conserva el valor liquidado al finalizar.
+              </p>
+            </div>
+            {!ratesEditing ? (
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={ratesLoading}
+                onClick={beginRateEditing}
+              >
+                <span className="material-symbol" aria-hidden="true">edit</span>
+                Editar remuneraciones
+              </button>
+            ) : null}
+          </div>
+
+          {ratesLoading ? (
+            <p className="muted" role="status" style={{ marginTop: 16 }}>Cargando tarifas…</p>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 14, marginTop: 18 }}>
+              {CLEANING_RATE_PLANS.map((plan) => (
+                <label key={plan} style={{ display: "grid", gap: 6, color: "var(--th-text-secondary)", fontWeight: 700 }}>
+                  {cleaningRatePlanLabels[plan]}
+                  {ratesEditing ? (
+                    <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span aria-hidden="true">€</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="999999999.99"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={rateDraft[plan]}
+                        onChange={(event) => {
+                          setRateDraft((current) => ({ ...current, [plan]: event.target.value }));
+                          setRateError(null);
+                        }}
+                        aria-label={`Remuneración ${cleaningRatePlanLabels[plan]} en euros`}
+                      />
+                    </span>
+                  ) : (
+                    <strong style={{ color: "var(--th-text-main)", fontSize: 20 }}>
+                      {formatEur(cleaningRates[plan])}
+                    </strong>
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
+
+          {rateError && <p className="form-error" role="alert" style={{ marginTop: 12 }}>{rateError}</p>}
+          {rateSuccess && <p role="status" style={{ color: "var(--st-finished)", marginTop: 12 }}>{rateSuccess}</p>}
+          {ratesEditing && (
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={rateSaving}
+                onClick={() => {
+                  setRateDraft({
+                    Premium: String(cleaningRates.Premium),
+                    Semanal: String(cleaningRates.Semanal),
+                    Mensual: String(cleaningRates.Mensual),
+                  });
+                  setRateError(null);
+                  setRatesEditing(false);
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={rateSaving || ratesLoading}
+                onClick={requestRateSave}
+              >
+                Revisar cambios
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       {newPassword && (
         <section className="credential-notice" aria-live="polite">
           <div className="credential-notice-heading">
@@ -3815,6 +4015,59 @@ export function StaffPage() {
         )}
       </section>
 
+      {pendingCleaningRates && (
+        <div
+          className="matrix-modal-backdrop"
+          onClick={() => {
+            if (!rateSaving) setPendingCleaningRates(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-cleaning-rates-title"
+        >
+          <div className="matrix-modal-dialog" onClick={(event) => event.stopPropagation()}>
+            <div className="matrix-modal-header">
+              <div className="matrix-modal-title-group">
+                <div className="matrix-modal-icon-badge status-cleaning">
+                  <span className="material-symbol" aria-hidden="true">payments</span>
+                </div>
+                <div>
+                  <h2 id="confirm-cleaning-rates-title">Confirmar remuneraciones</h2>
+                  <p>Los nuevos valores se usarán en las limpiezas que se finalicen desde ahora.</p>
+                </div>
+              </div>
+            </div>
+            <div className="matrix-modal-body" style={{ display: "grid", gap: 10 }}>
+              {CLEANING_RATE_PLANS.map((plan) => (
+                <div key={plan} style={{ display: "flex", justifyContent: "space-between", gap: 16 }}>
+                  <strong>{cleaningRatePlanLabels[plan]}</strong>
+                  <span>{formatEur(pendingCleaningRates[plan])}</span>
+                </div>
+              ))}
+              {rateError && <p className="form-error" role="alert">{rateError}</p>}
+            </div>
+            <div className="matrix-modal-footer">
+              <button
+                type="button"
+                className="button button-secondary button-small"
+                disabled={rateSaving}
+                onClick={() => setPendingCleaningRates(null)}
+              >
+                Volver a editar
+              </button>
+              <button
+                type="button"
+                className="button button-primary button-small"
+                disabled={rateSaving}
+                onClick={() => void confirmRateSave()}
+              >
+                {rateSaving ? "Guardando…" : "Confirmar y guardar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showCreateForm && (
         <div
           className="matrix-modal-backdrop"
@@ -4142,6 +4395,9 @@ export function CleanerPortal() {
   const [profile, setProfile] = useState<CleanerProfile | null>(null);
   const [rooms, setRooms] = useState<CleanerRoom[]>([]);
   const [history, setHistory] = useState<CleanerHistoryItem[]>([]);
+  const [cleaningRates, setCleaningRates] = useState<CleaningRates>({
+    ...DEFAULT_CLEANING_RATES,
+  });
   const [historyLoading, setHistoryLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -4248,12 +4504,14 @@ export function CleanerPortal() {
   }
 
   async function loadCleanerData() {
-    const [assignedRooms, completedRooms] = await Promise.all([
+    const [assignedRooms, completedRooms, rates] = await Promise.all([
       getCleanerRooms(),
       getCleanerHistory(),
+      getCleaningRates(),
     ]);
     setRooms(assignedRooms);
     setHistory(completedRooms);
+    setCleaningRates(rates);
   }
 
   useEffect(() => {
@@ -4298,12 +4556,12 @@ export function CleanerPortal() {
     };
 
     const demoHistory: CleanerHistoryItem[] = [
-      { id_trabajo: 1042, id_habitacion: "101", tipo_limpieza: "Salida", creado_en: todayIso },
-      { id_trabajo: 1041, id_habitacion: "105", tipo_limpieza: "Estadía", creado_en: todayIso },
-      { id_trabajo: 1038, id_habitacion: "204", tipo_limpieza: "Profunda", creado_en: yesterdayIso },
-      { id_trabajo: 1037, id_habitacion: "208", tipo_limpieza: "Retoque", creado_en: yesterdayIso },
-      { id_trabajo: 1031, id_habitacion: "302", tipo_limpieza: "Salida", creado_en: threeDaysAgoIso },
-      { id_trabajo: 1025, id_habitacion: "107", tipo_limpieza: "Profunda", creado_en: sixDaysAgoIso },
+      { id_trabajo: 1042, id_habitacion: "101", tipo_limpieza: "Salida", remuneracion_eur: 20, creado_en: todayIso },
+      { id_trabajo: 1041, id_habitacion: "105", tipo_limpieza: "Estadía", remuneracion_eur: 20, creado_en: todayIso },
+      { id_trabajo: 1038, id_habitacion: "204", tipo_limpieza: "Profunda", remuneracion_eur: 20, creado_en: yesterdayIso },
+      { id_trabajo: 1037, id_habitacion: "208", tipo_limpieza: "Retoque", remuneracion_eur: 20, creado_en: yesterdayIso },
+      { id_trabajo: 1031, id_habitacion: "302", tipo_limpieza: "Salida", remuneracion_eur: 20, creado_en: threeDaysAgoIso },
+      { id_trabajo: 1025, id_habitacion: "107", tipo_limpieza: "Profunda", remuneracion_eur: 20, creado_en: sixDaysAgoIso },
     ];
 
     const demoRooms: CleanerRoom[] = [
@@ -4337,6 +4595,7 @@ export function CleanerPortal() {
     setProfile(demoProfile);
     setRooms(demoRooms);
     setHistory(demoHistory);
+    setCleaningRates({ ...DEFAULT_CLEANING_RATES });
   }
 
   useEffect(() => {
@@ -4350,13 +4609,15 @@ export function CleanerPortal() {
       .then(async (currentProfile) => {
         if (!active || !currentProfile) return;
         setProfile(currentProfile);
-        const [assignedRooms, completedRooms] = await Promise.all([
+        const [assignedRooms, completedRooms, rates] = await Promise.all([
           getCleanerRooms(),
           getCleanerHistory(),
+          getCleaningRates(),
         ]);
         if (active) {
           setRooms(assignedRooms);
           setHistory(completedRooms);
+          setCleaningRates(rates);
         }
       })
       .catch((profileError: unknown) => {
@@ -4387,6 +4648,7 @@ export function CleanerPortal() {
       setProfile(null);
       setRooms([]);
       setHistory([]);
+      setCleaningRates({ ...DEFAULT_CLEANING_RATES });
     } finally {
       setLoading(false);
       setHistoryLoading(false);
@@ -4540,9 +4802,6 @@ export function CleanerPortal() {
     [activeRooms, overdueRooms, pendingRooms]
   );
 
-  // Financial / Payroll derivations
-  const RATE_PER_ROOM = 18000; // COP
-
   // Counts by period for filter chips
   const periodCounts = useMemo(() => {
     const now = new Date();
@@ -4596,7 +4855,14 @@ export function CleanerPortal() {
     });
   }, [history, historyPeriod]);
 
-  const totalFilteredEarnings = filteredHistory.length * RATE_PER_ROOM;
+  const totalFilteredEarnings = filteredHistory.reduce(
+    (total, item) =>
+      total + (
+        item.remuneracion_eur ??
+        cleaningRateForType(item.tipo_limpieza, cleaningRates)
+      ),
+    0,
+  );
   const filteredHoursEstimated = (filteredHistory.length * 0.45).toFixed(1);
 
   // Group filtered history by date
@@ -4893,8 +5159,10 @@ export function CleanerPortal() {
                 <div className="cleaner-history-header-badge">
                   <span className="material-symbol" aria-hidden="true">payments</span>
                   <div>
-                    <small>Tarifa por servicio</small>
-                    <strong>${RATE_PER_ROOM.toLocaleString("es-CO")} COP</strong>
+                    <small>Tarifas por servicio</small>
+                    <strong>
+                      Premium {formatEur(cleaningRates.Premium)} · Semanal {formatEur(cleaningRates.Semanal)} · Mensual {formatEur(cleaningRates.Mensual)}
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -4910,7 +5178,7 @@ export function CleanerPortal() {
                   </div>
                   <div className="cleaner-history-kpi-label">Liquidación Estimada</div>
                   <div className="cleaner-history-kpi-val">
-                    ${totalFilteredEarnings.toLocaleString("es-CO")} <small>COP</small>
+                    {formatEur(totalFilteredEarnings)}
                   </div>
                   <div className="cleaner-history-kpi-sub">
                     {historyPeriod !== "biweek"
@@ -5065,8 +5333,10 @@ export function CleanerPortal() {
                             <time dateTime={row.creado_en}>{formatFriendlyDateTime(row.creado_en)}</time>
                           </td>
                           <td className="cleaner-table-cell-amount text-right">
-                            <strong>+${RATE_PER_ROOM.toLocaleString("es-CO")}</strong>
-                            <small> COP</small>
+                            <strong>+{formatEur(
+                              row.remuneracion_eur ??
+                              cleaningRateForType(row.tipo_limpieza, cleaningRates)
+                            )}</strong>
                           </td>
                           <td className="cleaner-table-cell-status text-center">
                             <span className="cleaner-table-status-badge">

@@ -29,6 +29,27 @@ const statusFromDatabase: Record<string, RoomStatus> = {
   finalizado: "finished",
 };
 
+export const CLEANING_RATE_PLANS = ["Premium", "Semanal", "Mensual"] as const;
+export type CleaningRatePlan = (typeof CLEANING_RATE_PLANS)[number];
+export type CleaningRates = Record<CleaningRatePlan, number>;
+
+export const DEFAULT_CLEANING_RATES: CleaningRates = {
+  Premium: 20,
+  Semanal: 20,
+  Mensual: 20,
+};
+
+export function cleaningRateForType(
+  plan: string | null,
+  rates: CleaningRates,
+): number {
+  const normalized = (plan ?? "").trim().toLocaleLowerCase("es");
+  if (normalized.includes("premium")) return rates.Premium;
+  if (normalized.includes("semanal")) return rates.Semanal;
+  if (normalized.includes("mensual")) return rates.Mensual;
+  return 20;
+}
+
 function dateInputValue(value: string | null | undefined): string | null {
   const date = value?.trim().match(/^(\d{4}-\d{2}-\d{2})(?:$|[T\s])/i)?.[1];
   if (!date) return null;
@@ -1507,6 +1528,47 @@ export async function getCleanerHistory(): Promise<CleanerHistoryItem[]> {
   const { data, error } = await supabase.rpc("historial_habitaciones_aseador");
   if (error) throw new Error(`No se pudo cargar el historial: ${error.message}`);
   return data;
+}
+
+export async function getCleaningRates(): Promise<CleaningRates> {
+  const { data, error } = await getSupabaseClient()
+    .from("tarifas_limpieza")
+    .select("tipo_limpieza, monto_eur");
+  if (error) throw new Error(`No se pudieron cargar las remuneraciones: ${error.message}`);
+
+  const rates = { ...DEFAULT_CLEANING_RATES };
+  for (const row of data) {
+    const plan = CLEANING_RATE_PLANS.find((item) => item === row.tipo_limpieza);
+    if (plan) rates[plan] = Number(row.monto_eur);
+  }
+  const missingPlan = CLEANING_RATE_PLANS.find(
+    (plan) => !data.some((row) => row.tipo_limpieza === plan),
+  );
+  if (missingPlan) {
+    throw new Error(`Falta configurar la remuneración del plan ${missingPlan} en Supabase.`);
+  }
+  return rates;
+}
+
+export async function saveCleaningRates(rates: CleaningRates): Promise<void> {
+  for (const plan of CLEANING_RATE_PLANS) {
+    const amount = rates[plan];
+    if (!Number.isFinite(amount) || amount < 0 || amount > 999999999.99) {
+      throw new Error(`La remuneración de ${plan} debe ser un monto válido igual o mayor a cero.`);
+    }
+  }
+
+  const { error } = await getSupabaseClient()
+    .from("tarifas_limpieza")
+    .upsert(
+      CLEANING_RATE_PLANS.map((plan) => ({
+        tipo_limpieza: plan,
+        monto_eur: Math.round(rates[plan] * 100) / 100,
+        actualizado_en: new Date().toISOString(),
+      })),
+      { onConflict: "tipo_limpieza" },
+    );
+  if (error) throw new Error(`No se pudieron guardar las remuneraciones: ${error.message}`);
 }
 
 export async function startCleanerRoom(

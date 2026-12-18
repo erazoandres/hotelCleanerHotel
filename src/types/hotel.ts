@@ -34,6 +34,7 @@ export interface CleanerHistoryItem {
   id_trabajo: number;
   id_habitacion: string;
   tipo_limpieza: string | null;
+  remuneracion_eur: number | null;
   creado_en: string;
 }
 

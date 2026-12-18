@@ -27,6 +27,8 @@ El portal de aseo muestra a cada trabajador el historial de habitaciones que ha 
 
 Para habilitar estancias con limpieza recurrente en una base existente, ejecuta [`supabase/patches/estancia-recurrente.sql`](./supabase/patches/estancia-recurrente.sql) desde **Supabase SQL Editor**. Al marcar la opción desde la ficha de una habitación, la limpieza semanal se programa cada 7 días y la mensual mantiene el ordinal del día de semana de la fecha ancla. Al finalizar cada servicio, la próxima fecha y el estado ocupado se guardan en la misma operación.
 
+Para configurar remuneraciones por plan en euros, ejecuta [`supabase/patches/remuneracion-limpieza.sql`](./supabase/patches/remuneracion-limpieza.sql) en una base existente. El script crea las tarifas iniciales de 20 EUR por plan, registra el importe de cada nuevo trabajo y conserva los importes históricos; los administradores podrán ajustarlas en **Personal** con confirmación.
+
 El SQL crea las tablas, pero no inventa números de habitación ni agrega registros de ejemplo. Para agregar una habitación real, ejecuta una fila por habitación y reemplaza el número:
 
 ```sql

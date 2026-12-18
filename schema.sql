@@ -191,13 +191,43 @@ CREATE TABLE IF NOT EXISTS public.trabajos_limpieza (
   nombre_personal TEXT NOT NULL,
   id_habitacion TEXT NOT NULL,
   tipo_limpieza TEXT,
+  remuneracion_eur NUMERIC(12, 2),
   creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.trabajos_limpieza
+  ADD COLUMN IF NOT EXISTS remuneracion_eur NUMERIC(12, 2);
 
 CREATE INDEX IF NOT EXISTS trabajos_limpieza_fecha
   ON public.trabajos_limpieza (creado_en DESC);
 CREATE INDEX IF NOT EXISTS trabajos_limpieza_personal_fecha
   ON public.trabajos_limpieza (id_personal, creado_en DESC);
+
+-- Remuneracion por plan de limpieza expresada en euros.
+CREATE TABLE IF NOT EXISTS public.tarifas_limpieza (
+  tipo_limpieza TEXT PRIMARY KEY CHECK (
+    tipo_limpieza IN ('Premium', 'Semanal', 'Mensual')
+  ),
+  monto_eur NUMERIC(12, 2) NOT NULL CHECK (monto_eur >= 0),
+  actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.tarifas_limpieza (tipo_limpieza, monto_eur)
+VALUES ('Premium', 20), ('Semanal', 20), ('Mensual', 20)
+ON CONFLICT (tipo_limpieza) DO NOTHING;
+
+UPDATE public.trabajos_limpieza t
+SET remuneracion_eur = COALESCE((
+  SELECT r.monto_eur
+  FROM public.tarifas_limpieza r
+  WHERE r.tipo_limpieza = CASE
+    WHEN lower(COALESCE(t.tipo_limpieza, '')) LIKE '%premium%' THEN 'Premium'
+    WHEN lower(COALESCE(t.tipo_limpieza, '')) LIKE '%semanal%' THEN 'Semanal'
+    WHEN lower(COALESCE(t.tipo_limpieza, '')) LIKE '%mensual%' THEN 'Mensual'
+    ELSE NULL
+  END
+), 20)
+WHERE t.remuneracion_eur IS NULL;
 
 -- Novedades del personal.
 CREATE TABLE IF NOT EXISTS public.novedades (
@@ -292,11 +322,13 @@ AS $$
 $$;
 
 -- Devuelve solo el historial del trabajador autenticado.
+DROP FUNCTION IF EXISTS public.historial_habitaciones_aseador();
 CREATE OR REPLACE FUNCTION public.historial_habitaciones_aseador()
 RETURNS TABLE (
   id_trabajo BIGINT,
   id_habitacion TEXT,
   tipo_limpieza TEXT,
+  remuneracion_eur NUMERIC,
   creado_en TIMESTAMPTZ
 )
 LANGUAGE SQL
@@ -304,7 +336,8 @@ STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog, public, auth, pg_temp
 AS $$
-  SELECT t.id_trabajo, t.id_habitacion, t.tipo_limpieza, t.creado_en
+  SELECT t.id_trabajo, t.id_habitacion, t.tipo_limpieza,
+         t.remuneracion_eur, t.creado_en
   FROM public.trabajos_limpieza t
   JOIN public.personal p ON p.id_personal = t.id_personal
   WHERE p.auth_user_id = auth.uid()
@@ -548,9 +581,24 @@ BEGIN
   END IF;
 
   INSERT INTO public.trabajos_limpieza (
-    id_personal, nombre_personal, id_habitacion, tipo_limpieza
+    id_personal, nombre_personal, id_habitacion, tipo_limpieza, remuneracion_eur
   )
-  VALUES (trabajador.id_personal, trabajador.nombre, p_id_habitacion, tipo);
+  VALUES (
+    trabajador.id_personal,
+    trabajador.nombre,
+    p_id_habitacion,
+    tipo,
+    COALESCE((
+      SELECT tarifa.monto_eur
+      FROM public.tarifas_limpieza tarifa
+      WHERE tarifa.tipo_limpieza = CASE
+        WHEN lower(COALESCE(tipo, '')) LIKE '%premium%' THEN 'Premium'
+        WHEN lower(COALESCE(tipo, '')) LIKE '%semanal%' THEN 'Semanal'
+        WHEN lower(COALESCE(tipo, '')) LIKE '%mensual%' THEN 'Mensual'
+        ELSE NULL
+      END
+    ), 20)
+  );
 
   INSERT INTO public.eventos (
     id_habitacion, estado, accion, responsable, id_personal, tipo_limpieza
@@ -651,6 +699,7 @@ ALTER TABLE public.asignaciones_habitacion ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.eventos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.trabajos_limpieza ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.novedades ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tarifas_limpieza ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -659,7 +708,7 @@ DECLARE
 BEGIN
   FOREACH tabla IN ARRAY ARRAY[
     'personal', 'habitaciones', 'zonas_comunes', 'asignaciones_habitacion',
-    'eventos', 'trabajos_limpieza', 'novedades'
+    'eventos', 'trabajos_limpieza', 'novedades', 'tarifas_limpieza'
   ]
   LOOP
     FOR politica IN
@@ -681,13 +730,21 @@ BEGIN
 END;
 $$;
 
+DROP POLICY IF EXISTS "Usuarios autenticados consultan tarifas"
+  ON public.tarifas_limpieza;
+CREATE POLICY "Usuarios autenticados consultan tarifas"
+  ON public.tarifas_limpieza
+  FOR SELECT TO authenticated
+  USING (TRUE);
+
 REVOKE ALL ON public.personal, public.habitaciones, public.zonas_comunes,
   public.asignaciones_habitacion, public.eventos,
-  public.trabajos_limpieza, public.novedades
+  public.trabajos_limpieza, public.novedades, public.tarifas_limpieza
   FROM PUBLIC, anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.personal, public.habitaciones,
   public.zonas_comunes, public.asignaciones_habitacion,
-  public.eventos, public.trabajos_limpieza, public.novedades TO authenticated;
+  public.eventos, public.trabajos_limpieza, public.novedades,
+  public.tarifas_limpieza TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.personal TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE
   public.asignaciones_habitacion_id_asignacion_seq,
